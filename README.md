@@ -6,6 +6,18 @@
 
 ---
 
+## Giao diện ứng dụng
+
+| Khám phá & Tạo Playlist | Đánh giá hàng loạt link YouTube |
+| :---: | :---: |
+| ![Giao diện Khám phá](docs/screenshots/discover.png) | ![Giao diện Đánh giá](docs/screenshots/evaluate.png) |
+
+| Hồ sơ gu nhạc & Trò chuyện tinh chỉnh |
+| :---: |
+| ![Giao diện Hồ sơ gu](docs/screenshots/profile.png) |
+
+---
+
 ## Tải về & Cài đặt (không cần biết lập trình)
 
 Bấm vào trang **[Tải bản Beta mới nhất (Releases)](https://github.com/Iris6002/FavSongsEngine/releases)**, kéo xuống mục **Assets** của bản mới nhất ở trên cùng và tải đúng file cho máy của bạn:
@@ -53,3 +65,26 @@ Bấm vào trang **[Tải bản Beta mới nhất (Releases)](https://github.com
 
 ## Riêng tư & Bảo mật
 Toàn bộ API Key, hồ sơ gu nhạc, playlist và lịch sử nghe đều chỉ lưu cục bộ ngay trên máy tính của bạn — không gửi lên bất kỳ máy chủ trung gian nào.
+
+---
+
+## Dành cho lập trình viên (Chạy từ mã nguồn)
+
+**Yêu cầu:** Node.js (v20+), `yt-dlp`, và `ffmpeg` trong PATH.
+
+```bash
+git clone https://github.com/Iris6002/FavSongsEngine.git
+cd FavSongsEngine
+npm install
+
+# Chạy bản web dev (API + Vite)
+npm run dev
+
+# Hoặc build & chạy ứng dụng Desktop (Electron)
+npm run desktop
+```
+
+---
+
+## Giấy phép (License)
+Phát hành theo [MIT License](./LICENSE) © 2026 [Iris6002](https://github.com/Iris6002). Bạn được tự do sử dụng, chỉnh sửa và phát triển tiếp miễn là giữ lại thông báo bản quyền.
