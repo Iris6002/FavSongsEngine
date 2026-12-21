@@ -58,6 +58,7 @@ export function WelcomeGuideModal({
     {
       icon: KeyRound,
       color: "#E05A47",
+      shortLabel: isVi ? "1. API Key" : "1. API Key",
       title: isVi ? "Bắt đầu trong 1 phút" : "Get started in 1 minute",
       lead: isVi
         ? "FavSongsEngine nghe trực tiếp âm thanh thật từ YouTube để hiểu gu của bạn — không đoán mò theo tên bài."
@@ -80,6 +81,7 @@ export function WelcomeGuideModal({
     {
       icon: Sparkles,
       color: "#D98A2B",
+      shortLabel: isVi ? "2. Thiết lập gu" : "2. Taste DNA",
       title: isVi ? "Thiết lập gu thật chính xác" : "Build an accurate taste profile",
       lead: isVi
         ? "Ở mục Thiết lập gu, dán 3–5 bài bạn thích và 1–2 bài bạn ghét. Viết kèm điểm và cảm nhận ngắn ngay sau mỗi link để AI hiểu sâu hơn."
@@ -107,6 +109,7 @@ export function WelcomeGuideModal({
     {
       icon: Compass,
       color: "#3B6FD4",
+      shortLabel: isVi ? "3. Prompt" : "3. Prompts",
       title: isVi ? "Tạo Playlist & Viết Prompt tìm nhạc" : "Playlists & Effective Prompts",
       lead: isVi
         ? "Bấm dấu + ở mục Playlist để tạo từng không gian nghe riêng (mỗi Playlist có màu và gu lọc riêng)."
@@ -134,6 +137,7 @@ export function WelcomeGuideModal({
     {
       icon: Disc3,
       color: "#4E8B6E",
+      shortLabel: isVi ? "4. Nuôi gu" : "4. Train AI",
       title: isVi ? "Nuôi gu thông minh & Vinyl Widget" : "Train Your Taste & Vinyl Widget",
       lead: isVi
         ? "Mỗi lần bạn chấm điểm thật, AI sẽ tự cập nhật lại hồ sơ gu để các đợt tìm nhạc sau ngày càng chính xác."
@@ -186,19 +190,36 @@ export function WelcomeGuideModal({
           </button>
         </div>
 
-        {/* Step progress bars */}
-        <div className="mb-5 flex gap-1.5">
-          {slides.map((_, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => setStep(idx)}
-              className="h-1 flex-1 rounded-full transition-all duration-300"
-              style={{
-                backgroundColor: idx <= step ? current.color : "var(--border-subtle)",
-              }}
-            />
-          ))}
+        {/* Clickable quick-jump step tabs */}
+        <div className="mb-5 grid grid-cols-4 gap-1.5">
+          {slides.map((s, idx) => {
+            const active = idx === step;
+            const passed = idx <= step;
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => setStep(idx)}
+                className="group flex flex-col items-start gap-1 text-left"
+              >
+                <span
+                  className="h-1 w-full rounded-full transition-all duration-300"
+                  style={{
+                    backgroundColor: passed ? s.color : "var(--border-subtle)",
+                  }}
+                />
+                <span
+                  className={`truncate text-[10px] font-medium transition ${
+                    active
+                      ? "text-[var(--text-primary)]"
+                      : "text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {s.shortLabel}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         <div key={step} className="animate-view-enter space-y-4">

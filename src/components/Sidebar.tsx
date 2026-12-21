@@ -1,4 +1,4 @@
-import { HelpCircle, Loader2, Sparkles } from "lucide-react";
+import { BookOpen, Loader2, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { t } from "../i18n";
 import { getPlaylistSwatch } from "../lib/palette";
@@ -207,7 +207,7 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="mt-auto space-y-2.5 border-t border-[var(--border-subtle)] pt-3 pb-1">
+      <div className="mt-auto space-y-2 border-t border-[var(--border-subtle)] pt-3 pb-1">
         <div className="flex items-center gap-1.5">
           <button
             onClick={onToggleTheme}
@@ -222,19 +222,6 @@ export function Sidebar({
             />
             <ScrambleText text={themeLabel} />
           </button>
-
-          <div className="group relative">
-            <button
-              onClick={onOpenGuide}
-              aria-label={language === "vi" ? "Hướng dẫn nhanh" : "Quick guide"}
-              className="btn-tactile flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
-            >
-              <HelpCircle className="h-4 w-4" />
-            </button>
-            <div className="pointer-events-none absolute right-0 bottom-full mb-2 translate-y-1 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] opacity-0 shadow-lg transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100">
-              <ScrambleText text={language === "vi" ? "Hướng dẫn nhanh" : "Quick guide"} />
-            </div>
-          </div>
 
           {isDesktop && (
             <div className="group relative">
@@ -256,15 +243,32 @@ export function Sidebar({
           )}
         </div>
 
-        <div className="flex items-center gap-2 px-2 py-1 text-[11px] text-[var(--text-muted)]">
-          <span
-            className={`h-2 w-2 rounded-full ${
-              ready ? "bg-[#4E8B6E]" : "bg-[#D98A2B]"
-            }`}
-          />
-          <span className="truncate">
-            <ScrambleText text={statusLabel} />
-          </span>
+        <div className="flex items-center justify-between gap-2 px-1 py-0.5">
+          <div className="flex min-w-0 items-center gap-2 text-[11px] text-[var(--text-muted)]">
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                ready ? "bg-[#4E8B6E]" : "bg-[#D98A2B]"
+              }`}
+            />
+            <span className="truncate">
+              <ScrambleText text={statusLabel} />
+            </span>
+          </div>
+
+          <div className="group relative shrink-0">
+            <button
+              onClick={onOpenGuide}
+              className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+            >
+              <BookOpen className="h-3 w-3" />
+              <ScrambleText text={language === "vi" ? "Hướng dẫn" : "Tutorial"} />
+            </button>
+            <div className="pointer-events-none absolute right-0 bottom-full mb-2 translate-y-1 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] opacity-0 shadow-lg transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100">
+              <ScrambleText
+                text={language === "vi" ? "Xem lại hướng dẫn sử dụng" : "Replay tutorial"}
+              />
+            </div>
+          </div>
         </div>
       </div>
     </aside>
