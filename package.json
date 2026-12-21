@@ -1,6 +1,7 @@
 {
   "name": "fav-songs-engine",
   "version": "0.2.0",
+  "author": "Iris6002",
   "private": true,
   "type": "module",
   "main": "dist-electron/main.cjs",

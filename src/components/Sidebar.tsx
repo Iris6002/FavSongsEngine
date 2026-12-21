@@ -1,4 +1,4 @@
-import { Loader2, Sparkles } from "lucide-react";
+import { HelpCircle, Loader2, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { t } from "../i18n";
 import { getPlaylistSwatch } from "../lib/palette";
@@ -29,6 +29,7 @@ interface SidebarProps {
   isPlaying?: boolean;
   onboardingBusy?: boolean;
   onToggleTheme: () => void;
+  onOpenGuide: () => void;
   status: SystemStatus | null;
 }
 
@@ -44,6 +45,7 @@ export function Sidebar({
   isPlaying = false,
   onboardingBusy = false,
   onToggleTheme,
+  onOpenGuide,
   status,
 }: SidebarProps) {
   const L = t(language);
@@ -220,6 +222,19 @@ export function Sidebar({
             />
             <ScrambleText text={themeLabel} />
           </button>
+
+          <div className="group relative">
+            <button
+              onClick={onOpenGuide}
+              aria-label={language === "vi" ? "Hướng dẫn nhanh" : "Quick guide"}
+              className="btn-tactile flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+            >
+              <HelpCircle className="h-4 w-4" />
+            </button>
+            <div className="pointer-events-none absolute right-0 bottom-full mb-2 translate-y-1 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] opacity-0 shadow-lg transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100">
+              <ScrambleText text={language === "vi" ? "Hướng dẫn nhanh" : "Quick guide"} />
+            </div>
+          </div>
 
           {isDesktop && (
             <div className="group relative">

@@ -3,6 +3,7 @@ import { AmbientBackdrop } from "./components/AmbientBackdrop";
 import { BottomPlayer } from "./components/BottomPlayer";
 import { CreatePlaylistModal } from "./components/CreatePlaylistModal";
 import { Sidebar, type NavTab } from "./components/Sidebar";
+import { GUIDE_STORAGE_KEY, WelcomeGuideModal } from "./components/WelcomeGuideModal";
 import { PlayerProvider, usePlayer } from "./context/PlayerContext";
 import { getPlaylistSwatch } from "./lib/palette";
 import type { Language, Playlist, SystemStatus, ThemeMode, TrackRecord } from "./types";
@@ -21,6 +22,13 @@ function AppShell() {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [activePlaylistId, setActivePlaylistId] = useState<string>("");
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(() => {
+    try {
+      return !localStorage.getItem(GUIDE_STORAGE_KEY);
+    } catch {
+      return false;
+    }
+  });
   const [onboardingBusy, setOnboardingBusy] = useState(false);
   const activeTabRef = useRef<NavTab>(activeTab);
   activeTabRef.current = activeTab;
@@ -170,6 +178,7 @@ function AppShell() {
           isPlaying={isPlaying}
           onboardingBusy={onboardingBusy}
           onToggleTheme={() => void handleChangeTheme(theme === "light" ? "dark" : "light")}
+          onOpenGuide={() => setGuideOpen(true)}
           status={status}
         />
 
@@ -261,6 +270,13 @@ function AppShell() {
           setActivePlaylistId(created.id);
           setActiveTab("playlist");
         }}
+      />
+
+      <WelcomeGuideModal
+        open={guideOpen}
+        language={language}
+        onClose={() => setGuideOpen(false)}
+        onOpenSettings={() => setActiveTab("settings")}
       />
     </div>
   );
