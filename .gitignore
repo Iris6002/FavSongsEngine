@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-server/
+dist-electron/
+release/
+user-data/
+.DS_Store
+*.log
+.env
+.env.*
+*.pem
+*.key
+cookies.txt
