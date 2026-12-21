@@ -62,6 +62,13 @@ function createMainWindow() {
 
   void mainWindow.loadURL(`http://127.0.0.1:${serverPort}/`);
 
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("https://") || url.startsWith("http://")) {
+      void shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+
   mainWindow.on("close", (e) => {
     if (!isQuitting) {
       e.preventDefault();
