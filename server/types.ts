@@ -24,6 +24,7 @@ export interface AppConfig {
   language: Language;
   theme: ThemeMode;
   ytDlpCookiesBrowser?: CookiesBrowser;
+  seedVideoIds?: string[];
 }
 
 export interface SegmentAnalysis {
@@ -75,6 +76,7 @@ export interface Playlist {
   color: PlaylistColor;
   isExplore: boolean;
   profileContent: string;
+  seedVideoIds?: string[];
   createdAt: string;
   tracks: TrackRecord[];
 }
@@ -86,4 +88,28 @@ export interface ChatMessage {
   timestamp: string;
   suggestedDnaUpdate?: string;
   appliedUpdate?: boolean;
+}
+
+export type AiErrorKind = "quota_rpm" | "quota_rpd" | "overloaded" | "auth";
+
+export interface ModelUsageEntry {
+  requests: number;
+  promptTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
+export interface UsageSnapshot {
+  date: string;
+  requestsToday: number;
+  promptTokensToday: number;
+  outputTokensToday: number;
+  totalTokensToday: number;
+  audioSecondsSavedToday: number;
+  requestsLastMinute: number;
+  lastModel: string;
+  lastUpdatedAt: string | null;
+  cooldownModels: Array<{ model: string; retryAfterSec: number }>;
+  lastErrorKind?: AiErrorKind | null;
+  byModel: Record<string, ModelUsageEntry>;
 }

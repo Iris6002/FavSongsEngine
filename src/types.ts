@@ -71,6 +71,39 @@ export interface ChatMessage {
   appliedUpdate?: boolean;
 }
 
+export type AiErrorKind = "quota_rpm" | "quota_rpd" | "overloaded" | "auth";
+
+export interface ModelUsageEntry {
+  requests: number;
+  promptTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
+export interface UsageSnapshot {
+  date: string;
+  requestsToday: number;
+  promptTokensToday: number;
+  outputTokensToday: number;
+  totalTokensToday: number;
+  audioSecondsSavedToday: number;
+  requestsLastMinute: number;
+  lastModel: string;
+  lastUpdatedAt: string | null;
+  cooldownModels: Array<{ model: string; retryAfterSec: number }>;
+  lastErrorKind?: AiErrorKind | null;
+  byModel: Record<string, ModelUsageEntry>;
+}
+
+export type HeavyJobKind = "hunt" | "evaluate" | "onboarding" | "playlist_dna";
+
+export interface ActiveJobState {
+  kind: HeavyJobKind;
+  status: string;
+  playlistId?: string;
+  playlistName?: string;
+}
+
 export interface SystemStatus {
   ytDlp: { available: boolean; version?: string };
   ffmpeg: { available: boolean; version?: string };
@@ -80,6 +113,8 @@ export interface SystemStatus {
   hasCoreDna: boolean;
   cacheStats: { fileCount: number; totalBytes: number };
   userDataPath: string;
+  usage?: UsageSnapshot;
+  activeJob?: { kind: HeavyJobKind } | null;
 }
 
 export interface ConfigView {
@@ -123,6 +158,7 @@ export interface WidgetCommand {
 }
 
 declare global {
+  const __APP_VERSION__: string;
   interface Window {
     favSongsDesktop?: {
       isDesktop: boolean;

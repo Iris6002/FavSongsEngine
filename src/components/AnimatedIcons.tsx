@@ -633,3 +633,190 @@ export function BrandWaveIcon({
     </svg>
   );
 }
+
+/**
+ * Activity Pulse:
+ * - On hover: ECG heartbeat wave travels smoothly across the line.
+ */
+export function ActivityPulseIcon({ hovered = false, className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`${className} transition-transform duration-300 ${hovered ? "scale-110" : "scale-100"}`}
+    >
+      <path
+        d="M22 12h-4l-3 9L9 3l-3 9H2"
+        style={{
+          strokeDasharray: 54,
+          strokeDashoffset: hovered ? 0 : 0,
+          transition: "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)",
+          transformOrigin: "center",
+          transform: hovered ? "scaleY(1.12)" : "scaleY(1)",
+        }}
+      />
+    </svg>
+  );
+}
+
+/**
+ * Sparkle Twinkle:
+ * - On hover: gentle 22deg spring rotation & scale pop.
+ */
+export function SparkleTwinkleIcon({ hovered = false, className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      style={{
+        transition: "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)",
+        transform: hovered ? "rotate(22deg) scale(1.12)" : "rotate(0deg) scale(1)",
+      }}
+    >
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+      <path d="M20 3v4" />
+      <path d="M22 5h-4" />
+    </svg>
+  );
+}
+
+/**
+ * Refresh Spin:
+ * - On hover: crisp counter-clockwise spin snap.
+ */
+export function RefreshSpinIcon({ hovered = false, className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      style={{
+        transition: "transform 420ms cubic-bezier(0.22, 1, 0.36, 1)",
+        transform: hovered ? "rotate(-180deg)" : "rotate(0deg)",
+      }}
+    >
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+    </svg>
+  );
+}
+
+/**
+ * Stop Square:
+ * - On hover: subtle spring scale pop.
+ */
+export function StopSquareIcon({ hovered = false, className = "h-3.5 w-3.5" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={className}
+      style={{
+        transition: "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+        transform: hovered ? "scale(0.86) rotate(6deg)" : "scale(1) rotate(0deg)",
+      }}
+    >
+      <rect x="4" y="4" width="16" height="16" rx="3" />
+    </svg>
+  );
+}
+
+/**
+ * Guide Book:
+ * - On hover: gently opens pages and tilts upright with a crisp spring.
+ */
+export function GuideBookIcon({ hovered = false, className = "h-3.5 w-3.5" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      style={{
+        transition: "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)",
+        transform: hovered ? "translateY(-1px) rotate(-6deg) scale(1.08)" : "translateY(0) rotate(0deg) scale(1)",
+      }}
+    >
+      <path d="M12 7v14" />
+      <path
+        d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"
+        style={{
+          transition: "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)",
+          transformOrigin: "12px 14px",
+          transform: hovered ? "scaleX(1.06)" : "scaleX(1)",
+        }}
+      />
+    </svg>
+  );
+}
+
+/**
+ * Chevron Toggle:
+ * - Rotates 180deg when expanded, nudges gently on hover.
+ */
+export function ChevronToggleIcon({
+  hovered = false,
+  expanded = false,
+  className = "h-4 w-4",
+}: IconProps & { expanded?: boolean }) {
+  const rot = expanded ? 180 : 0;
+  const nudge = hovered ? (expanded ? -1.5 : 1.5) : 0;
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      style={{
+        transition: "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)",
+        transform: `translateY(${nudge}px) rotate(${rot}deg)`,
+      }}
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+/**
+ * Search Lens:
+ * - On hover: subtle zoom & tilt.
+ */
+export function SearchLensIcon({ hovered = false, className = "h-3.5 w-3.5" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      style={{
+        transition: "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)",
+        transform: hovered ? "scale(1.12) rotate(-8deg)" : "scale(1) rotate(0deg)",
+      }}
+    >
+      <circle cx="11" cy="11" r="8" />
+      <path d="m21 21-4.3-4.3" />
+    </svg>
+  );
+}

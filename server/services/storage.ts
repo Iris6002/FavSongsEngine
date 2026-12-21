@@ -151,6 +151,9 @@ function normalizePlaylist(raw: Partial<Playlist> & { id: string }): Playlist {
     color: raw.color || "coral",
     isExplore: Boolean(raw.isExplore),
     profileContent: typeof raw.profileContent === "string" ? raw.profileContent : "",
+    seedVideoIds: Array.isArray(raw.seedVideoIds)
+      ? raw.seedVideoIds.filter((x): x is string => typeof x === "string" && x.length > 0)
+      : [],
     createdAt: raw.createdAt || new Date().toISOString(),
     tracks: Array.isArray(raw.tracks) ? raw.tracks : [],
   };
@@ -189,6 +192,12 @@ export function upsertHistoryTrack(track: TrackRecord): TrackRecord[] {
   const trimmed = list.slice(0, 300);
   fs.writeFileSync(HISTORY_PATH, JSON.stringify(trimmed, null, 2), "utf8");
   return trimmed;
+}
+
+export function clearHistory(): number {
+  const count = getHistory().length;
+  fs.writeFileSync(HISTORY_PATH, "[]", "utf8");
+  return count;
 }
 
 export function listPlaylists(): Playlist[] {
@@ -262,7 +271,9 @@ export function createPlaylist(input: {
 
 export function updatePlaylist(
   id: string,
-  patch: Partial<Pick<Playlist, "name" | "description" | "color" | "isExplore" | "profileContent">>
+  patch: Partial<
+    Pick<Playlist, "name" | "description" | "color" | "isExplore" | "profileContent" | "seedVideoIds">
+  >
 ): Playlist | null {
   const current = getPlaylist(id);
   if (!current) return null;
@@ -273,6 +284,7 @@ export function updatePlaylist(
     ...(patch.color ? { color: patch.color } : {}),
     ...(typeof patch.isExplore === "boolean" ? { isExplore: patch.isExplore } : {}),
     ...(typeof patch.profileContent === "string" ? { profileContent: patch.profileContent } : {}),
+    ...(Array.isArray(patch.seedVideoIds) ? { seedVideoIds: patch.seedVideoIds } : {}),
   };
   return savePlaylist(next);
 }

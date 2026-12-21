@@ -286,6 +286,176 @@
     border-color 300ms ease;
 }
 
+@keyframes vortex-suck-in {
+  0% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  45% {
+    opacity: 0.85;
+    transform: scale(0.94) rotate(-3deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.72) rotate(-11deg);
+  }
+}
+
+@keyframes vortex-enter {
+  0% {
+    opacity: 0;
+    transform: scale(0.84) rotate(14deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes vortex-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes vortex-spin-rev {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes vortex-pulse {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes dna-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(20px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes shimmer-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes arrow-bob {
+  0%,
+  100% {
+    transform: translateY(-4px);
+  }
+  50% {
+    transform: translateY(5px);
+  }
+}
+
+@keyframes arrow-pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) translateY(14px);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.06) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes arrow-swirl-out {
+  0% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.25) rotate(220deg);
+  }
+}
+
+.animate-arrow-bob {
+  will-change: transform;
+  animation: arrow-bob 1.25s ease-in-out infinite;
+}
+
+.arrow-bob-host:hover .animate-arrow-bob {
+  animation-play-state: paused;
+}
+
+.animate-arrow-pop-in {
+  will-change: transform, opacity;
+  animation: arrow-pop-in 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-arrow-swirl-out {
+  will-change: transform, opacity;
+  animation: arrow-swirl-out 380ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.animate-vortex-suck-in {
+  will-change: transform, opacity;
+  animation: vortex-suck-in 520ms cubic-bezier(0.32, 0, 0.2, 1) forwards;
+}
+
+.animate-vortex-enter {
+  will-change: transform, opacity;
+  animation: vortex-enter 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-vortex-spin {
+  will-change: transform;
+  animation: vortex-spin 7.5s linear infinite;
+}
+
+.animate-vortex-spin-fast {
+  will-change: transform;
+  animation: vortex-spin 3.8s linear infinite;
+}
+
+.animate-vortex-spin-rev {
+  will-change: transform;
+  animation: vortex-spin-rev 5.5s linear infinite;
+}
+
+.animate-vortex-pulse {
+  will-change: transform, opacity;
+  animation: vortex-pulse 2.2s ease-in-out infinite;
+}
+
+.animate-dna-reveal {
+  will-change: transform, opacity;
+  animation: dna-reveal 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-shimmer {
+  animation: shimmer-sweep 1.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-wave-1,
   .animate-wave-2,
@@ -294,7 +464,18 @@
   .animate-card-enter,
   .animate-modal-pop,
   .animate-backdrop-fade,
-  .animate-eq-bar {
+  .animate-eq-bar,
+  .animate-vortex-suck-in,
+  .animate-vortex-enter,
+  .animate-vortex-spin,
+  .animate-vortex-spin-fast,
+  .animate-vortex-spin-rev,
+  .animate-vortex-pulse,
+  .animate-dna-reveal,
+  .animate-shimmer,
+  .animate-arrow-bob,
+  .animate-arrow-pop-in,
+  .animate-arrow-swirl-out {
     animation: none !important;
   }
 }

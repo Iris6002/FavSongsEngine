@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Check,
   Compass,
   Copy,
@@ -10,48 +11,103 @@ import {
   ShieldX,
   Trash2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { CompassNeedleIcon } from "../components/AnimatedIcons";
+import { useEffect, useRef, useState } from "react";
+import {
+  CompassNeedleIcon,
+  RefreshSpinIcon,
+  SparkleTwinkleIcon,
+  StopSquareIcon,
+} from "../components/AnimatedIcons";
 import { ScrambleText } from "../components/ScrambleText";
+import { ScrollToTracksButton } from "../components/ScrollToTracksButton";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { TrackCard } from "../components/TrackCard";
 import { usePlayer } from "../context/PlayerContext";
 import { t } from "../i18n";
 import { getPlaylistSwatch, PLAYLIST_COLOR_LIST } from "../lib/palette";
 import { streamSsePost } from "../lib/sse";
-import type { Language, Playlist, PlaylistColor, TrackRecord } from "../types";
+import type {
+  ActiveJobState,
+  Language,
+  Playlist,
+  PlaylistColor,
+  SystemStatus,
+  TrackRecord,
+  UsageSnapshot,
+} from "../types";
+
+export interface PlaylistHuntState {
+  hunting: boolean;
+  statusText: string;
+  tracks: TrackRecord[];
+  previousTracks?: TrackRecord[];
+  dropped: Array<{ title: string; score: number; reason: string }>;
+  error: string;
+}
 
 interface PlaylistDetailViewProps {
   language: Language;
+  status?: SystemStatus | null;
+  activeJob?: ActiveJobState | null;
+  onJobChange?: (job: ActiveJobState | null) => void;
   playlist: Playlist;
   allPlaylists: Playlist[];
+  activeSubTab?: "tracks" | "hunt" | "profile";
+  onChangeSubTab?: (tab: "tracks" | "hunt" | "profile") => void;
+  huntState?: PlaylistHuntState;
+  onStartHunt?: (prompt: string) => void;
+  onStopHunt?: () => void;
+  onUpdateHuntTrack?: (track: TrackRecord) => void;
+  onClearPreviousHuntTracks?: () => void;
   onRefresh: () => Promise<void>;
   onAddToPlaylist: (playlistId: string, track: TrackRecord) => Promise<void>;
+  onUsageUpdate?: (usage: UsageSnapshot) => void;
+  onOpenSettings?: () => void;
+  onOpenOnboarding?: () => void;
   onDeleted: () => void;
 }
 
 export function PlaylistDetailView({
   language,
+  status = null,
+  activeJob = null,
+  onJobChange,
   playlist,
   allPlaylists,
+  activeSubTab,
+  onChangeSubTab,
+  huntState,
+  onStartHunt,
+  onStopHunt,
+  onUpdateHuntTrack,
+  onClearPreviousHuntTracks,
   onRefresh,
   onAddToPlaylist,
+  onUsageUpdate,
+  onOpenSettings,
+  onOpenOnboarding,
   onDeleted,
 }: PlaylistDetailViewProps) {
   const L = t(language);
   const { playTrack } = usePlayer();
   const swatch = getPlaylistSwatch(playlist.color);
 
-  const [tab, setTab] = useState<"tracks" | "hunt" | "profile">("tracks");
+  const [localTab, setLocalTab] = useState<"tracks" | "hunt" | "profile">("tracks");
+  const tab = activeSubTab ?? localTab;
+  const setTab = (next: "tracks" | "hunt" | "profile") => {
+    setLocalTab(next);
+    onChangeSubTab?.(next);
+  };
   const [copied, setCopied] = useState(false);
 
-  // Hunt tab state
+  // Hunt tab state (lifted to App.tsx so switching tabs never loses running hunt)
   const [prompt, setPrompt] = useState("");
-  const [hunting, setHunting] = useState(false);
-  const [statusText, setStatusText] = useState("");
-  const [huntTracks, setHuntTracks] = useState<TrackRecord[]>([]);
-  const [dropped, setDropped] = useState<Array<{ title: string; score: number; reason: string }>>([]);
-  const [huntError, setHuntError] = useState("");
+  const hunting = Boolean(huntState?.hunting);
+  const statusText = huntState?.statusText || "";
+  const huntTracks = huntState?.tracks || [];
+  const previousHuntTracks = huntState?.previousTracks || [];
+  const dropped = huntState?.dropped || [];
+  const huntError = huntState?.error || "";
 
   // Profile edit state
   const [editName, setEditName] = useState(playlist.name);
@@ -63,6 +119,20 @@ export function PlaylistDetailView({
   const [savedToast, setSavedToast] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [hoverHunt, setHoverHunt] = useState(false);
+  const [hoverStopHunt, setHoverStopHunt] = useState(false);
+
+  // Per-playlist AI DNA builder & sync state
+  const [dnaRefText, setDnaRefText] = useState("");
+  const [dnaPrompt, setDnaPrompt] = useState("");
+  const [dnaUseTracks, setDnaUseTracks] = useState(true);
+  const [buildingDna, setBuildingDna] = useState(false);
+  const [dnaStatus, setDnaStatus] = useState("");
+  const [dnaError, setDnaError] = useState("");
+  const [syncingCore, setSyncingCore] = useState(false);
+  const [syncToast, setSyncToast] = useState("");
+  const [hoverAiDna, setHoverAiDna] = useState(false);
+  const [hoverSyncCore, setHoverSyncCore] = useState(false);
+  const dnaAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setEditName(playlist.name);
@@ -71,10 +141,9 @@ export function PlaylistDetailView({
     setEditExplore(playlist.isExplore);
     setEditProfile(playlist.profileContent);
     setConfirmDelete(false);
-    setHuntTracks([]);
-    setDropped([]);
-    setHuntError("");
-  }, [playlist.id]);
+    setDnaError("");
+    setSyncToast("");
+  }, [playlist.id, playlist.profileContent]);
 
   const handleRemoveTrack = async (videoId: string) => {
     await fetch(`/api/playlists/${playlist.id}/tracks/${videoId}`, { method: "DELETE" });
@@ -87,47 +156,134 @@ export function PlaylistDetailView({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleHunt = async () => {
-    setHuntError("");
-    setHuntTracks([]);
-    setDropped([]);
-    setHunting(true);
-    setStatusText(L.hunting);
+  const toolsOk = Boolean(status?.ytDlp.available && status?.ffmpeg.available);
+  const ready = Boolean(toolsOk && status?.apiConfigured);
+  const hasCoreDna = Boolean(status?.hasCoreDna);
+  const isThisPlaylistHunting =
+    activeJob?.kind === "hunt" && activeJob.playlistId === playlist.id;
+  const otherJobRunning = Boolean(activeJob && !isThisPlaylistHunting);
+  const canHunt = ready && hasCoreDna && !otherJobRunning && !hunting;
+
+  const dnaRefUrls = dnaRefText
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const dnaOverLimit = dnaRefUrls.length > 5;
+  const otherJobBlockingDna = Boolean(
+    activeJob && !(activeJob.kind === "playlist_dna" && activeJob.playlistId === playlist.id)
+  );
+
+  const handleStopHunt = () => {
+    onStopHunt?.();
+  };
+
+  const handleHunt = () => {
+    if (!canHunt) return;
+    onStartHunt?.(prompt);
+  };
+
+  const handleStopBuildDna = () => {
+    dnaAbortRef.current?.abort();
+    void fetch("/api/jobs/cancel", { method: "POST" });
+  };
+
+  const handleBuildPlaylistDna = async () => {
+    if (!ready || otherJobBlockingDna || dnaOverLimit) return;
+    setDnaError("");
+    setSyncToast("");
+    dnaAbortRef.current?.abort();
+    const controller = new AbortController();
+    dnaAbortRef.current = controller;
+
+    const startMsg =
+      language === "vi" ? "Đang tạo ADN riêng cho Playlist..." : "Building Playlist DNA...";
+    setBuildingDna(true);
+    setDnaStatus(startMsg);
+    onJobChange?.({
+      kind: "playlist_dna",
+      status: startMsg,
+      playlistId: playlist.id,
+      playlistName: playlist.name,
+    });
 
     try {
       await streamSsePost(
-        "/api/hunt",
-        { playlistId: playlist.id, prompt, targetCount: 5 },
+        `/api/playlists/${playlist.id}/build-dna`,
+        {
+          referenceUrls: dnaRefUrls,
+          userPrompt: dnaPrompt,
+          includeExistingTracks: dnaUseTracks,
+        },
         (event, data) => {
           if (event === "status") {
-            const phase = String(data.phase || "");
-            if (phase === "auditioning") {
-              setStatusText(
-                `${data.index}/${data.poolSize} · ${data.acceptedCount}/${data.targetCount} · ${data.title}`
-              );
-            } else {
-              setStatusText(String(data.message || ""));
-            }
-          } else if (event === "track") {
-            setHuntTracks((prev) => [...prev, data as unknown as TrackRecord]);
-          } else if (event === "dropped") {
-            setDropped((prev) => [
-              ...prev,
-              {
-                title: String(data.title || ""),
-                score: Number(data.score || 0),
-                reason: String(data.reason || ""),
-              },
-            ]);
+            const msg = String(data.message || "");
+            setDnaStatus(msg);
+            onJobChange?.({
+              kind: "playlist_dna",
+              status: msg,
+              playlistId: playlist.id,
+              playlistName: playlist.name,
+            });
+          } else if (event === "usage") {
+            onUsageUpdate?.(data as unknown as UsageSnapshot);
           } else if (event === "error") {
-            setHuntError(String(data.message || "Error"));
+            setDnaError(String(data.message || "Error"));
+          } else if (event === "done") {
+            const nextProfile = String(data.profileContent || "");
+            if (nextProfile) {
+              setEditProfile(nextProfile);
+            }
+            setDnaRefText("");
+            setDnaPrompt("");
+            void onRefresh();
           }
-        }
+        },
+        controller.signal
       );
     } catch (err) {
-      setHuntError(err instanceof Error ? err.message : "Hunt failed");
+      setDnaError(err instanceof Error ? err.message : "Failed to build playlist DNA");
     } finally {
-      setHunting(false);
+      if (dnaAbortRef.current === controller) {
+        dnaAbortRef.current = null;
+      }
+      setBuildingDna(false);
+      setDnaStatus("");
+      onJobChange?.(null);
+    }
+  };
+
+  const handleSyncToCoreDna = async () => {
+    if (!ready || syncingCore || !editProfile.trim()) return;
+    setSyncingCore(true);
+    setDnaError("");
+    setSyncToast("");
+    try {
+      // Save any local profile edits first before syncing
+      await fetch(`/api/playlists/${playlist.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profileContent: editProfile }),
+      });
+      const res = await fetch(`/api/playlists/${playlist.id}/sync-core-dna`, {
+        method: "POST",
+      });
+      const data = (await res.json()) as { summary?: string; error?: string; usage?: UsageSnapshot };
+      if (!res.ok) {
+        setDnaError(data.error || "Sync failed");
+        return;
+      }
+      if (data.usage) {
+        onUsageUpdate?.(data.usage);
+      }
+      setSyncToast(
+        data.summary ||
+          (language === "vi" ? "Đã đồng bộ gu này vào ADN gốc!" : "Synced into Core DNA!")
+      );
+      await onRefresh();
+    } catch (err) {
+      setDnaError(err instanceof Error ? err.message : "Sync failed");
+    } finally {
+      setSyncingCore(false);
     }
   };
 
@@ -293,18 +449,72 @@ export function PlaylistDetailView({
 
       {tab === "hunt" && (
         <div key="tab-hunt" className="animate-view-enter space-y-5">
+          {status && !ready && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#D98A2B]/35 bg-[#D98A2B]/12 px-4 py-3 text-xs text-[#A86619] dark:text-[#E8A756]">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>
+                  {!toolsOk
+                    ? language === "vi"
+                      ? "Thiếu yt-dlp hoặc ffmpeg. Vui lòng kiểm tra trong Cài đặt."
+                      : "Missing yt-dlp or ffmpeg. Please check Settings."
+                    : language === "vi"
+                    ? "Bạn chưa gắn Gemini API Key. Hãy mở Cài đặt trước khi tìm nhạc."
+                    : "API Key is missing. Open Settings before discovering tracks."}
+                </span>
+              </div>
+              {onOpenSettings && (
+                <button
+                  onClick={onOpenSettings}
+                  className="btn-tactile rounded-lg border border-[#D98A2B]/40 bg-[var(--bg-surface)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)]"
+                >
+                  {language === "vi" ? "Mở Cài đặt" : "Open Settings"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {status && ready && !hasCoreDna && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-4 py-3 text-xs text-[var(--text-primary)]">
+              <div className="flex items-center gap-2">
+                <SparkleTwinkleIcon className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                <span>
+                  {language === "vi"
+                    ? "Cần tạo xong Hồ sơ gu gốc trước khi dùng Tìm thêm."
+                    : "Please complete your Core Taste DNA before searching for tracks."}
+                </span>
+              </div>
+              {onOpenOnboarding && (
+                <button
+                  onClick={onOpenOnboarding}
+                  className="btn-tactile rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)]"
+                >
+                  {language === "vi" ? "Tạo hồ sơ gu ngay" : "Setup Taste DNA"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {otherJobRunning && hasCoreDna && (
+            <div className="rounded-2xl border border-[#D98A2B]/35 bg-[#D98A2B]/10 px-4 py-2.5 text-xs text-[#A86619] dark:text-[#E8A756]">
+              {language === "vi"
+                ? "App đang chạy một tác vụ khác. Vui lòng đợi xong hoặc bấm Dừng ở cột bên trái."
+                : "Another task is currently running. Please wait or click Stop in the sidebar."}
+            </div>
+          )}
+
           <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 backdrop-blur-md md:flex-row">
             <input
               type="text"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && !hunting && void handleHunt()}
+              onKeyDown={(e) => e.key === "Enter" && !hunting && canHunt && void handleHunt()}
               placeholder={L.huntPromptPlaceholder}
               className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-4 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
             />
             <button
               onClick={handleHunt}
-              disabled={hunting}
+              disabled={hunting || !canHunt}
               onMouseEnter={() => setHoverHunt(true)}
               onMouseLeave={() => setHoverHunt(false)}
               className="btn-tactile inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-2.5 text-sm font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
@@ -316,16 +526,48 @@ export function PlaylistDetailView({
               )}
               <ScrambleText text={hunting ? L.hunting : L.huntButton} />
             </button>
+            {hunting && (
+              <button
+                onClick={handleStopHunt}
+                onMouseEnter={() => setHoverStopHunt(true)}
+                onMouseLeave={() => setHoverStopHunt(false)}
+                className="btn-tactile inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#E05A47]/40 bg-[#E05A47]/12 px-4 py-2.5 text-sm font-semibold text-[#C44432] hover:bg-[#E05A47]/20 dark:text-[#F07D6C]"
+              >
+                <StopSquareIcon hovered={hoverStopHunt} className="h-3.5 w-3.5" />
+                {language === "vi" ? "Dừng" : "Stop"}
+              </button>
+            )}
           </div>
 
           {hunting && statusText && (
-            <div className="animate-card-enter flex items-center gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-xs text-[var(--text-secondary)] backdrop-blur-md">
-              <div className="flex h-3.5 items-end gap-0.5">
-                <span className="animate-eq-bar h-3 w-0.5 rounded-full bg-[var(--accent)]" />
-                <span className="animate-eq-bar h-3 w-0.5 rounded-full bg-[var(--accent)] [animation-delay:180ms]" />
-                <span className="animate-eq-bar h-3 w-0.5 rounded-full bg-[var(--accent)] [animation-delay:360ms]" />
+            <div className="animate-card-enter liquid-surface space-y-2 rounded-2xl border border-[var(--accent)]/25 bg-[var(--bg-surface)] px-4 py-3 text-xs text-[var(--text-secondary)]">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-3.5 shrink-0 items-end gap-0.5">
+                    <span className="animate-eq-bar h-3 w-0.5 rounded-full bg-[var(--accent)]" />
+                    <span className="animate-eq-bar h-3 w-0.5 rounded-full bg-[var(--accent)] [animation-delay:180ms]" />
+                    <span className="animate-eq-bar h-3 w-0.5 rounded-full bg-[var(--accent)] [animation-delay:360ms]" />
+                  </div>
+                  <span className="truncate font-medium text-[var(--text-primary)]">{statusText}</span>
+                </div>
+                <span className="shrink-0 font-mono text-[11px] text-[var(--accent)]">
+                  {huntTracks.length}/5
+                </span>
               </div>
-              <span className="truncate">{statusText}</span>
+              <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-muted)]">
+                <div
+                  className="h-full rounded-full bg-[var(--accent)] transition-all duration-500 ease-out"
+                  style={{ width: `${Math.max(12, Math.min(100, (huntTracks.length / 5) * 100))}%` }}
+                />
+                <div className="animate-shimmer pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+              </div>
+              {huntTracks.length > 0 && (
+                <div className="text-[11px] text-[#3B7358] dark:text-[#6EB593]">
+                  {language === "vi"
+                    ? `✨ Đã có ${huntTracks.length} bài khớp — bạn có thể bấm nghe ngay bên dưới trong lúc AI tải ngầm & lọc tiếp!`
+                    : `✨ ${huntTracks.length} match(es) ready — start listening below while AI prefetches & auditions more!`}
+                </div>
+              )}
             </div>
           )}
 
@@ -361,15 +603,48 @@ export function PlaylistDetailView({
                 language={language}
                 playlists={allPlaylists}
                 defaultPlaylistId={playlist.id}
-                onRated={(updated) =>
-                  setHuntTracks((prev) =>
-                    prev.map((tr) => (tr.videoId === updated.videoId ? updated : tr))
-                  )
-                }
+                onRated={(updated) => onUpdateHuntTrack?.(updated)}
                 onAddToPlaylist={onAddToPlaylist}
               />
             ))}
           </div>
+
+          {previousHuntTracks.length > 0 && (
+            <div className="space-y-2.5 pt-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  {language === "vi"
+                    ? `Đã tìm thấy trước đó (${previousHuntTracks.length})`
+                    : `Previously found (${previousHuntTracks.length})`}
+                </h3>
+                {onClearPreviousHuntTracks && (
+                  <button
+                    type="button"
+                    onClick={onClearPreviousHuntTracks}
+                    className="text-[11px] text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
+                  >
+                    {language === "vi" ? "Dọn danh sách" : "Clear list"}
+                  </button>
+                )}
+              </div>
+              <div className="space-y-2">
+                {previousHuntTracks.map((track, i) => (
+                  <TrackCard
+                    key={`prev-pl-${track.videoId}`}
+                    index={i}
+                    track={track}
+                    compactMode
+                    language={language}
+                    playlists={allPlaylists}
+                    defaultPlaylistId={playlist.id}
+                    onRated={(updated) => onUpdateHuntTrack?.(updated)}
+                    onAddToPlaylist={onAddToPlaylist}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+          <ScrollToTracksButton trackCount={huntTracks.length} language={language} />
         </div>
       )}
 
@@ -451,6 +726,138 @@ export function PlaylistDetailView({
               />
             </span>
           </button>
+
+          <div className="space-y-3 rounded-2xl border border-[var(--accent)]/25 bg-[var(--accent-soft)]/50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                <SparkleTwinkleIcon hovered={hoverAiDna} className="h-4 w-4 text-[var(--accent)]" />
+                <span>
+                  {language === "vi"
+                    ? "Tạo / Chỉnh sửa ADN riêng cho Playlist bằng AI"
+                    : "Create / Refine Playlist DNA with AI"}
+                </span>
+              </div>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                {language === "vi"
+                  ? "Ưu tiên ADN này khi tìm nhạc trong Playlist"
+                  : "Used as primary taste when hunting in this playlist"}
+              </span>
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>
+                  {language === "vi"
+                    ? "Link YouTube mẫu đặc trưng của playlist (không bắt buộc, tối đa 5 bài)"
+                    : "Optional reference YouTube links for this playlist (max 5)"}
+                </span>
+                <span className={`font-mono ${dnaOverLimit ? "font-semibold text-[#D94848]" : "text-[var(--text-muted)]"}`}>
+                  {dnaRefUrls.length}/5
+                </span>
+              </div>
+              <textarea
+                rows={2}
+                value={dnaRefText}
+                onChange={(e) => setDnaRefText(e.target.value)}
+                placeholder="https://youtu.be/..."
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+
+            <input
+              type="text"
+              value={dnaPrompt}
+              onChange={(e) => setDnaPrompt(e.target.value)}
+              placeholder={
+                language === "vi"
+                  ? "Mô tả gu hoặc yêu cầu chỉnh sửa (vd: Nhạc ballad buồn ít beat mạnh, ưu tiên giọng nữ mượt...)"
+                  : "Describe the vibe or edit request (e.g. Soft late-night indie, minimal drums, warm female vocals...)"
+              }
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+            />
+
+            {playlist.tracks.length > 0 && (
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+                <input
+                  type="checkbox"
+                  checked={dnaUseTracks}
+                  onChange={(e) => setDnaUseTracks(e.target.checked)}
+                  className="rounded accent-[var(--accent)]"
+                />
+                <span>
+                  {language === "vi"
+                    ? `Học thêm từ ${playlist.tracks.length} bài đã có trong Playlist này`
+                    : `Also learn from ${playlist.tracks.length} existing track(s) in this playlist`}
+                </span>
+              </label>
+            )}
+
+            {buildingDna && dnaStatus && (
+              <div className="flex items-center gap-2 rounded-xl bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                <span>{dnaStatus}</span>
+              </div>
+            )}
+
+            {dnaError && (
+              <div className="rounded-xl bg-[#E05A47]/12 px-3 py-2 text-xs text-[#C44432] dark:text-[#F07D6C]">
+                {dnaError}
+              </div>
+            )}
+
+            {syncToast && (
+              <div className="rounded-xl bg-[#4E8B6E]/15 px-3 py-2 text-xs text-[#3B7358] dark:text-[#6EB593]">
+                {syncToast}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleBuildPlaylistDna()}
+                disabled={buildingDna || !ready || otherJobBlockingDna || dnaOverLimit}
+                onMouseEnter={() => setHoverAiDna(true)}
+                onMouseLeave={() => setHoverAiDna(false)}
+                className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              >
+                {buildingDna ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <SparkleTwinkleIcon hovered={hoverAiDna} className="h-3.5 w-3.5" />
+                )}
+                {language === "vi" ? "Tạo / Cập nhật ADN bằng AI" : "Build / Refine DNA with AI"}
+              </button>
+
+              {buildingDna && (
+                <button
+                  type="button"
+                  onClick={handleStopBuildDna}
+                  className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-[#E05A47]/40 bg-[#E05A47]/12 px-3 py-2 text-xs font-semibold text-[#C44432] hover:bg-[#E05A47]/20 dark:text-[#F07D6C]"
+                >
+                  <StopSquareIcon className="h-3 w-3" />
+                  {language === "vi" ? "Dừng" : "Stop"}
+                </button>
+              )}
+
+              {editProfile.trim() && (
+                <button
+                  type="button"
+                  onClick={() => void handleSyncToCoreDna()}
+                  disabled={syncingCore || buildingDna || !ready || activeJob?.kind === "onboarding"}
+                  onMouseEnter={() => setHoverSyncCore(true)}
+                  onMouseLeave={() => setHoverSyncCore(false)}
+                  className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50"
+                >
+                  {syncingCore ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshSpinIcon hovered={hoverSyncCore} className="h-3.5 w-3.5 text-[#4E8B6E]" />
+                  )}
+                  {language === "vi" ? "Đồng bộ vào ADN gốc" : "Sync to Core DNA"}
+                </button>
+              )}
+            </div>
+          </div>
 
           <div>
             <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">

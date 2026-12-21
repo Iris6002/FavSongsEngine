@@ -1,15 +1,19 @@
-import { BookOpen, Loader2, Sparkles } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { t } from "../i18n";
 import { getPlaylistSwatch } from "../lib/palette";
-import type { Language, Playlist, SystemStatus, ThemeMode } from "../types";
+import type { ActiveJobState, Language, Playlist, SystemStatus, ThemeMode } from "../types";
 import {
+  ActivityPulseIcon,
   BrandWaveIcon,
   CompassNeedleIcon,
   EvaluateScanIcon,
+  GuideBookIcon,
   PlusSpringIcon,
   ProfileDocIcon,
   SettingsGearIcon,
+  SparkleTwinkleIcon,
+  StopSquareIcon,
   ThemeToggleIcon,
   VinylDiscIcon,
 } from "./AnimatedIcons";
@@ -27,7 +31,9 @@ interface SidebarProps {
   language: Language;
   theme: ThemeMode;
   isPlaying?: boolean;
-  onboardingBusy?: boolean;
+  activeJob?: ActiveJobState | null;
+  onboardingRevealing?: boolean;
+  onCancelActiveJob?: () => void;
   onToggleTheme: () => void;
   onOpenGuide: () => void;
   status: SystemStatus | null;
@@ -43,7 +49,9 @@ export function Sidebar({
   language,
   theme,
   isPlaying = false,
-  onboardingBusy = false,
+  activeJob = null,
+  onboardingRevealing = false,
+  onCancelActiveJob,
   onToggleTheme,
   onOpenGuide,
   status,
@@ -96,9 +104,14 @@ export function Sidebar({
             className="h-4 w-4"
           />
         </div>
-        <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
-          FavSongsEngine
-        </span>
+        <div className="flex min-w-0 flex-1 items-center justify-between gap-1.5">
+          <span className="truncate text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+            FavSongsEngine
+          </span>
+          <span className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--text-muted)]">
+            v{typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.2.1"}
+          </span>
+        </div>
       </div>
 
       <nav className="space-y-1">
@@ -124,27 +137,43 @@ export function Sidebar({
         })}
       </nav>
 
-      {(!status?.hasCoreDna || onboardingBusy) && (
-        <button
-          onClick={() => onSelectTab("onboarding")}
-          className="btn-tactile mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-xs font-medium text-[var(--accent)] hover:opacity-90"
-        >
-          {onboardingBusy ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Sparkles className="h-3.5 w-3.5" />
-          )}
-          <ScrambleText
-            text={
-              onboardingBusy
-                ? language === "vi"
-                  ? "Đang thiết lập gu..."
-                  : "Building taste..."
-                : L.navOnboarding
-            }
-          />
-        </button>
-      )}
+      {(() => {
+        const showOnboardingBtn =
+          !status?.hasCoreDna || activeJob?.kind === "onboarding" || onboardingRevealing;
+        return (
+          <div
+            className={`overflow-hidden transition-all duration-300 ease-out ${
+              showOnboardingBtn ? "mt-3 max-h-14 opacity-100" : "mt-0 max-h-0 opacity-0 pointer-events-none"
+            }`}
+          >
+            <button
+              onClick={() => onSelectTab("onboarding")}
+              onMouseEnter={() => setHoveredKey("onboarding")}
+              onMouseLeave={() => setHoveredKey((k) => (k === "onboarding" ? null : k))}
+              className="btn-tactile flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-xs font-medium text-[var(--accent)] hover:opacity-90"
+            >
+              {activeJob?.kind === "onboarding" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <SparkleTwinkleIcon hovered={hoveredKey === "onboarding"} className="h-3.5 w-3.5" />
+              )}
+              <ScrambleText
+                text={
+                  activeJob?.kind === "onboarding"
+                    ? language === "vi"
+                      ? "Đang thiết lập gu..."
+                      : "Building taste..."
+                    : onboardingRevealing
+                    ? language === "vi"
+                      ? "Xem hồ sơ vừa tạo ✨"
+                      : "View new profile ✨"
+                    : L.navOnboarding
+                }
+              />
+            </button>
+          </div>
+        );
+      })()}
 
       <div className="mt-6 flex min-h-0 flex-1 flex-col border-t border-[var(--border-subtle)] pt-4">
         <div className="mb-2 flex items-center justify-between px-2">
@@ -180,6 +209,7 @@ export function Sidebar({
             playlists.map((p) => {
               const selected = activeTab === "playlist" && p.id === activePlaylistId;
               const swatch = getPlaylistSwatch(p.color);
+              const isPlaylistBusy = activeJob?.playlistId === p.id;
               return (
                 <button
                   key={p.id}
@@ -191,10 +221,14 @@ export function Sidebar({
                   }`}
                 >
                   <span className="flex min-w-0 items-center gap-2.5">
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: swatch.hex }}
-                    />
+                    {isPlaylistBusy ? (
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
+                    ) : (
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: swatch.hex }}
+                      />
+                    )}
                     <span className="truncate">{p.name}</span>
                   </span>
                   <span className="ml-2 shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]">
@@ -208,6 +242,94 @@ export function Sidebar({
       </div>
 
       <div className="mt-auto space-y-2 border-t border-[var(--border-subtle)] pt-3 pb-1">
+        {activeJob && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 py-2 text-[11px]">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 font-semibold text-[var(--accent)]">
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                <span className="truncate">
+                  {activeJob.kind === "onboarding"
+                    ? language === "vi"
+                      ? "Đang tạo gu gốc"
+                      : "Building DNA"
+                    : activeJob.kind === "playlist_dna"
+                    ? language === "vi"
+                      ? `ADN: ${activeJob.playlistName || "Playlist"}`
+                      : `DNA: ${activeJob.playlistName || "Playlist"}`
+                    : activeJob.kind === "evaluate"
+                    ? language === "vi"
+                      ? "Đang chấm link"
+                      : "Evaluating"
+                    : activeJob.playlistName
+                    ? language === "vi"
+                      ? `Đang tìm: ${activeJob.playlistName}`
+                      : `Hunting: ${activeJob.playlistName}`
+                    : language === "vi"
+                    ? "Đang tìm nhạc"
+                    : "Discovering"}
+                </span>
+              </div>
+              {activeJob.status && (
+                <div className="mt-0.5 truncate text-[10px] text-[var(--text-secondary)]">
+                  {activeJob.status}
+                </div>
+              )}
+            </div>
+            {onCancelActiveJob && (
+              <button
+                onClick={onCancelActiveJob}
+                onMouseEnter={() => setHoveredKey("stop-job")}
+                onMouseLeave={() => setHoveredKey((k) => (k === "stop-job" ? null : k))}
+                title={language === "vi" ? "Dừng tác vụ đang chạy" : "Stop running task"}
+                className="btn-tactile inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#E05A47]/40 bg-[#E05A47]/15 px-2 py-1 text-[10px] font-semibold text-[#C44432] hover:bg-[#E05A47]/25 dark:text-[#F07D6C]"
+              >
+                <StopSquareIcon hovered={hoveredKey === "stop-job"} className="h-2.5 w-2.5" />
+                {language === "vi" ? "Dừng" : "Stop"}
+              </button>
+            )}
+          </div>
+        )}
+
+        {status?.apiConfigured && status.usage && (
+          <button
+            onClick={() => onSelectTab("settings")}
+            onMouseEnter={() => setHoveredKey("usage")}
+            onMouseLeave={() => setHoveredKey((k) => (k === "usage" ? null : k))}
+            title={
+              status.usage.audioSecondsSavedToday > 0
+                ? language === "vi"
+                  ? `Đã tiết kiệm ${status.usage.audioSecondsSavedToday}s audio hôm nay`
+                  : `Saved ${status.usage.audioSecondsSavedToday}s of audio today`
+                : undefined
+            }
+            className="btn-tactile flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            <span className="flex min-w-0 items-center gap-1.5 truncate">
+              <ActivityPulseIcon hovered={hoveredKey === "usage"} className="h-3 w-3 shrink-0 text-[#4E8B6E]" />
+              <span className="truncate font-mono tabular-nums">
+                {status.usage.requestsToday} req ·{" "}
+                {status.usage.totalTokensToday >= 1000
+                  ? `${(status.usage.totalTokensToday / 1000).toFixed(1)}k`
+                  : status.usage.totalTokensToday}{" "}
+                tok
+              </span>
+            </span>
+            {(status.usage.cooldownModels.length > 0 || status.usage.requestsLastMinute > 0) && (
+              <span
+                className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${
+                  status.usage.cooldownModels.length > 0
+                    ? "bg-[#D98A2B]/15 text-[#A86619] dark:text-[#E8A756]"
+                    : "bg-[var(--bg-muted)] text-[var(--text-muted)]"
+                }`}
+              >
+                {status.usage.cooldownModels.length > 0
+                  ? `${status.usage.cooldownModels[0].retryAfterSec}s`
+                  : `RPM ${status.usage.requestsLastMinute}`}
+              </span>
+            )}
+          </button>
+        )}
+
         <div className="flex items-center gap-1.5">
           <button
             onClick={onToggleTheme}
@@ -258,9 +380,11 @@ export function Sidebar({
           <div className="group relative shrink-0">
             <button
               onClick={onOpenGuide}
+              onMouseEnter={() => setHoveredKey("guide")}
+              onMouseLeave={() => setHoveredKey((k) => (k === "guide" ? null : k))}
               className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
             >
-              <BookOpen className="h-3 w-3" />
+              <GuideBookIcon hovered={hoveredKey === "guide"} className="h-3 w-3" />
               <ScrambleText text={language === "vi" ? "Hướng dẫn" : "Tutorial"} />
             </button>
             <div className="pointer-events-none absolute right-0 bottom-full mb-2 translate-y-1 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] opacity-0 shadow-lg transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100">

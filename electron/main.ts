@@ -208,7 +208,7 @@ app.whenReady().then(async () => {
   closeServer = running.close;
 
   createMainWindow();
-  createWidgetWindow();
+  // Vinyl Widget defaults to OFF on launch; user can toggle it anytime from Sidebar or Tray
   try {
     createTray();
   } catch {

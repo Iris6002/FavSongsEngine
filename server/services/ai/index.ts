@@ -19,7 +19,7 @@ export function getProvider(config: AppConfig): AIProvider {
     if (!config.geminiApiKey?.trim()) {
       throw new Error("Gemini API Key is not configured. Please add your key in Settings.");
     }
-    return new GeminiProvider(config.geminiApiKey.trim(), config.geminiModel || "gemini-2.5-flash");
+    return new GeminiProvider(config.geminiApiKey.trim());
   }
 
   const { baseUrl, apiKey, model } = config.openaiCompat;

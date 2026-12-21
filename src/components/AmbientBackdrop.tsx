@@ -124,9 +124,9 @@ export function AmbientBackdrop({ accentHex, isPlaying }: AmbientBackdropProps) 
       ctx.clearRect(0, 0, width, height);
 
       // 3 layered sinusoidal soundwave ribbons flowing left -> right at distinct speeds with soft glow
-      drawWave(height * 0.48, 0.0044, 0.0086, 1.0, 1.35, 34, 14, 0, 2.0, 0.72, 18);
-      drawWave(height * 0.56, 0.0034, 0.0068, 0.42, 0.65, 40, 16, 1.9, 1.45, 0.5, 14);
-      drawWave(height * 0.40, 0.0056, 0.0102, 1.95, 2.4, 22, 9, 3.5, 1.0, 0.4, 10);
+      drawWave(height * 0.48, 0.0044, 0.0086, 1.0, 1.35, 34, 14, 0, 2.2, 0.86, 20);
+      drawWave(height * 0.56, 0.0034, 0.0068, 0.42, 0.65, 40, 16, 1.9, 1.6, 0.64, 16);
+      drawWave(height * 0.40, 0.0056, 0.0102, 1.95, 2.4, 22, 9, 3.5, 1.15, 0.52, 12);
 
       if (!reducedMotion) {
         rafId = requestAnimationFrame(renderFrame);
@@ -147,11 +147,11 @@ export function AmbientBackdrop({ accentHex, isPlaying }: AmbientBackdropProps) 
       className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
     >
       <div
-        className="absolute -top-32 right-[6%] h-[420px] w-[420px] rounded-full opacity-[0.13] blur-[110px] transition-colors duration-700 dark:opacity-[0.18]"
+        className="absolute -top-32 right-[6%] h-[420px] w-[420px] rounded-full opacity-[0.19] blur-[110px] transition-colors duration-700 dark:opacity-[0.25]"
         style={{ backgroundColor: accentHex }}
       />
       <div
-        className="absolute -bottom-36 left-[18%] h-[360px] w-[360px] rounded-full opacity-[0.09] blur-[100px] transition-colors duration-700 dark:opacity-[0.14]"
+        className="absolute -bottom-36 left-[18%] h-[360px] w-[360px] rounded-full opacity-[0.14] blur-[100px] transition-colors duration-700 dark:opacity-[0.20]"
         style={{ backgroundColor: accentHex }}
       />
       <canvas ref={canvasRef} className="h-full w-full" />

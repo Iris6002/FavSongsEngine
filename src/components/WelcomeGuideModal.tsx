@@ -12,7 +12,7 @@ import {
 import { useEffect, useState } from "react";
 import type { Language } from "../types";
 
-export const GUIDE_STORAGE_KEY = "favsongs_guide_seen_v1";
+export const GUIDE_STORAGE_KEY = "favsongs_guide_hide_v2";
 
 interface WelcomeGuideModalProps {
   open: boolean;
@@ -45,7 +45,7 @@ export function WelcomeGuideModal({
 
   if (!open) return null;
 
-  const finish = () => {
+  const dontShowAgain = () => {
     try {
       localStorage.setItem(GUIDE_STORAGE_KEY, "1");
     } catch {
@@ -75,7 +75,7 @@ export function WelcomeGuideModal({
             "Once the bottom-left status dot turns green (Ready), you are good to go.",
           ],
       exampleLabel: isVi ? "Lấy khóa miễn phí" : "Get free key",
-      actionUrl: "https://aistudio.google.com/apikey",
+      actionUrl: `https://aistudio.google.com/apikey?hl=${isVi ? "vi" : "en"}`,
       actionText: "aistudio.google.com/apikey",
     },
     {
@@ -163,7 +163,7 @@ export function WelcomeGuideModal({
   return (
     <div
       className="animate-backdrop-fade fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-      onClick={finish}
+      onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -183,7 +183,7 @@ export function WelcomeGuideModal({
           </div>
           <button
             type="button"
-            onClick={finish}
+            onClick={onClose}
             className="rounded-lg p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" />
@@ -259,7 +259,7 @@ export function WelcomeGuideModal({
                 <button
                   type="button"
                   onClick={() => {
-                    finish();
+                    onClose();
                     onOpenSettings();
                   }}
                   className="btn-tactile rounded-xl bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-medium text-[var(--accent)] hover:opacity-85"
@@ -286,14 +286,23 @@ export function WelcomeGuideModal({
           )}
         </div>
 
-        <div className="mt-6 flex items-center justify-between border-t border-[var(--border-subtle)] pt-4">
-          <button
-            type="button"
-            onClick={finish}
-            className="text-xs font-medium text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
-          >
-            {isVi ? "Bỏ qua" : "Skip"}
-          </button>
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={dontShowAgain}
+              className="btn-tactile rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              {isVi ? "Không hiện lại" : "Don't show again"}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-xs font-medium text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
+            >
+              {isVi ? "Đóng" : "Close"}
+            </button>
+          </div>
 
           <div className="flex items-center gap-2">
             {step > 0 && (
@@ -310,7 +319,7 @@ export function WelcomeGuideModal({
             {isLast ? (
               <button
                 type="button"
-                onClick={finish}
+                onClick={onClose}
                 className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-5 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
               >
                 <Check className="h-3.5 w-3.5" />

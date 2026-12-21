@@ -2,10 +2,11 @@ import { Check, Loader2, Save, Send, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ScrambleText } from "../components/ScrambleText";
 import { t } from "../i18n";
-import type { ChatMessage, Language, Playlist } from "../types";
+import type { ActiveJobState, ChatMessage, Language, Playlist } from "../types";
 
 interface ChatProfileViewProps {
   language: Language;
+  activeJob?: ActiveJobState | null;
   playlists: Playlist[];
   activePlaylistId: string;
   onRefreshPlaylists: () => void;
@@ -13,6 +14,7 @@ interface ChatProfileViewProps {
 
 export function ChatProfileView({
   language,
+  activeJob = null,
   playlists,
   activePlaylistId,
   onRefreshPlaylists,
@@ -84,13 +86,17 @@ export function ChatProfileView({
     }
   };
 
+  const isCoreLockedByOnboarding = activeJob?.kind === "onboarding" && selectedFile === "core";
+
   const handleSaveFile = async () => {
+    if (isCoreLockedByOnboarding) return;
     if (selectedFile === "core") {
-      await fetch("/api/profile", {
+      const res = await fetch("/api/profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content: fileContent }),
       });
+      if (!res.ok) return;
     } else {
       await fetch(`/api/playlists/${selectedFile}`, {
         method: "PUT",
@@ -202,7 +208,15 @@ export function ChatProfileView({
             </select>
             <button
               onClick={handleSaveFile}
-              className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-[#4E8B6E]/30 bg-[#4E8B6E]/12 px-3 py-1.5 text-xs font-medium text-[#3B7358] hover:bg-[#4E8B6E]/20 dark:text-[#6EB593]"
+              disabled={isCoreLockedByOnboarding}
+              title={
+                isCoreLockedByOnboarding
+                  ? language === "vi"
+                    ? "Đang tạo hồ sơ gu gốc — tạm khóa lưu để tránh ghi đè"
+                    : "Taste DNA setup is running — saving is temporarily locked"
+                  : undefined
+              }
+              className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-[#4E8B6E]/30 bg-[#4E8B6E]/12 px-3 py-1.5 text-xs font-medium text-[#3B7358] hover:bg-[#4E8B6E]/20 disabled:opacity-50 dark:text-[#6EB593]"
             >
               {savedToast ? (
                 <Check className="h-3.5 w-3.5" />
@@ -213,6 +227,14 @@ export function ChatProfileView({
             </button>
           </div>
         </div>
+
+        {isCoreLockedByOnboarding && (
+          <div className="border-b border-[#D98A2B]/30 bg-[#D98A2B]/10 px-5 py-2 text-[11px] text-[#A86619] dark:text-[#E8A756]">
+            {language === "vi"
+              ? "Đang tạo hồ sơ gu gốc ở nền — nút Lưu tạm khóa để tránh bị ghi đè khi hoàn tất."
+              : "Taste DNA setup is running in the background — Save is paused to prevent overwriting."}
+          </div>
+        )}
 
         <textarea
           value={fileContent}

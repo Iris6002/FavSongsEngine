@@ -2,7 +2,7 @@
 
 **FavSongsEngine** là ứng dụng nghe và lọc nhạc YouTube bằng AI chạy trực tiếp trên máy tính của bạn. Thay vì chỉ đọc tên bài hát, AI sẽ **nghe trực tiếp âm thanh thật** để hiểu gu nhạc của bạn, chấm điểm từng bài, loại bỏ các bài làm tuột mood và gom thành Playlist riêng để mang đi nghe trên điện thoại.
 
-> **Lần đầu mở ứng dụng**, FavSongsEngine sẽ tự hiện **hướng dẫn tương tác 4 bước** (cách gắn API Key, cách nhập link kèm cảm nhận, công thức viết prompt tìm nhạc hiệu quả và cách nuôi gu). Bạn có thể mở lại hướng dẫn bất kỳ lúc nào qua nút **`?`** ở góc dưới bên trái.
+> **Lần đầu mở ứng dụng**, FavSongsEngine sẽ tự hiện **hướng dẫn tương tác 4 bước** (cách gắn API Key, cách nhập link kèm cảm nhận, công thức viết prompt tìm nhạc hiệu quả và cách nuôi gu). Bạn có thể mở lại hướng dẫn bất kỳ lúc nào qua nút **`Hướng dẫn`** ở góc dưới bên trái.
 
 ---
 

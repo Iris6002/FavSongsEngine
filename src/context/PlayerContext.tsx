@@ -43,7 +43,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolumeState] = useState(0.85);
+  const [volume, setVolumeState] = useState(() => {
+    try {
+      const saved = localStorage.getItem("favsongs_volume_v1");
+      if (saved !== null) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 0.1;
+  });
   const [bins, setBins] = useState<number[]>(ZERO_BINS);
   const [hunting, setHunting] = useState(false);
   const [huntStatus, setHuntStatus] = useState("");
@@ -209,9 +222,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   };
 
   const setVolume = (vol: number) => {
-    setVolumeState(vol);
+    const clamped = Math.max(0, Math.min(1, vol));
+    setVolumeState(clamped);
     if (audioRef.current) {
-      audioRef.current.volume = vol;
+      audioRef.current.volume = clamped;
+    }
+    try {
+      localStorage.setItem("favsongs_volume_v1", String(clamped));
+    } catch {
+      // ignore storage errors
     }
   };
 

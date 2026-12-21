@@ -1,46 +1,88 @@
-import { Loader2, ShieldX } from "lucide-react";
-import { useState } from "react";
-import { CompassNeedleIcon, PlusSpringIcon } from "../components/AnimatedIcons";
+import { AlertTriangle, Loader2, ShieldX } from "lucide-react";
+import { useRef, useState } from "react";
+import {
+  CompassNeedleIcon,
+  PlusSpringIcon,
+  SparkleTwinkleIcon,
+  StopSquareIcon,
+} from "../components/AnimatedIcons";
 import { ScrambleText } from "../components/ScrambleText";
+import { ScrollToTracksButton } from "../components/ScrollToTracksButton";
 import { TrackCard } from "../components/TrackCard";
 import { t } from "../i18n";
 import { getPlaylistSwatch } from "../lib/palette";
 import { streamSsePost } from "../lib/sse";
-import type { Language, Playlist, TrackRecord } from "../types";
+import type { ActiveJobState, Language, Playlist, SystemStatus, TrackRecord, UsageSnapshot } from "../types";
 
 interface DiscoverViewProps {
   language: Language;
+  status?: SystemStatus | null;
+  activeJob?: ActiveJobState | null;
+  onJobChange?: (job: ActiveJobState | null) => void;
   playlists: Playlist[];
   activePlaylistId: string;
   onSelectPlaylistId: (id: string) => void;
   onOpenCreatePlaylist: () => void;
   onAddToPlaylist: (playlistId: string, track: TrackRecord) => Promise<void>;
+  onUsageUpdate?: (usage: UsageSnapshot) => void;
+  onOpenSettings?: () => void;
+  onOpenOnboarding?: () => void;
 }
 
 export function DiscoverView({
   language,
+  status = null,
+  activeJob = null,
+  onJobChange,
   playlists,
   activePlaylistId,
   onSelectPlaylistId,
   onOpenCreatePlaylist,
   onAddToPlaylist,
+  onUsageUpdate,
+  onOpenSettings,
+  onOpenOnboarding,
 }: DiscoverViewProps) {
   const L = t(language);
   const [prompt, setPrompt] = useState("");
   const [hunting, setHunting] = useState(false);
   const [statusText, setStatusText] = useState("");
   const [tracks, setTracks] = useState<TrackRecord[]>([]);
+  const [previousTracks, setPreviousTracks] = useState<TrackRecord[]>([]);
   const [dropped, setDropped] = useState<Array<{ title: string; score: number; reason: string }>>([]);
   const [error, setError] = useState("");
-  const [hoverBtn, setHoverBtn] = useState<"create-top" | "create-empty" | "hunt" | null>(null);
+  const [hoverBtn, setHoverBtn] = useState<"create-top" | "create-empty" | "hunt" | "stop" | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const toolsOk = Boolean(status?.ytDlp.available && status?.ffmpeg.available);
+  const ready = Boolean(toolsOk && status?.apiConfigured);
+  const hasCoreDna = Boolean(status?.hasCoreDna);
+  const otherJobRunning = Boolean(activeJob && !(activeJob.kind === "hunt" && !activeJob.playlistId));
+  const canHunt = ready && hasCoreDna && !otherJobRunning && Boolean(activePlaylistId);
+
+  const handleStop = () => {
+    abortRef.current?.abort();
+    void fetch("/api/jobs/cancel", { method: "POST" });
+  };
 
   const handleHunt = async () => {
-    if (!activePlaylistId) return;
+    if (!canHunt) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setError("");
+    if (tracks.length > 0) {
+      setPreviousTracks((prev) => {
+        const seen = new Set(tracks.map((tr) => tr.videoId));
+        return [...tracks, ...prev.filter((tr) => !seen.has(tr.videoId))].slice(0, 30);
+      });
+    }
     setTracks([]);
     setDropped([]);
     setHunting(true);
     setStatusText(L.hunting);
+    onJobChange?.({ kind: "hunt", status: L.hunting });
 
     try {
       await streamSsePost(
@@ -49,13 +91,12 @@ export function DiscoverView({
         (event, data) => {
           if (event === "status") {
             const phase = String(data.phase || "");
-            if (phase === "auditioning") {
-              setStatusText(
-                `${data.index}/${data.poolSize} · ${data.acceptedCount}/${data.targetCount} · ${data.title}`
-              );
-            } else {
-              setStatusText(String(data.message || ""));
-            }
+            const nextText =
+              phase === "auditioning"
+                ? `${data.index}/${data.poolSize} · ${data.acceptedCount}/${data.targetCount} · ${data.title}`
+                : String(data.message || "");
+            setStatusText(nextText);
+            onJobChange?.({ kind: "hunt", status: nextText });
           } else if (event === "track") {
             setTracks((prev) => [...prev, data as unknown as TrackRecord]);
           } else if (event === "dropped") {
@@ -67,15 +108,22 @@ export function DiscoverView({
                 reason: String(data.reason || ""),
               },
             ]);
+          } else if (event === "usage") {
+            onUsageUpdate?.(data as unknown as UsageSnapshot);
           } else if (event === "error") {
             setError(String(data.message || "Error"));
           }
-        }
+        },
+        controller.signal
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Hunt failed");
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setHunting(false);
+      onJobChange?.(null);
     }
   };
 
@@ -98,6 +146,64 @@ export function DiscoverView({
           <ScrambleText text={L.newPlaylist} />
         </button>
       </div>
+
+      {status && !ready && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#D98A2B]/35 bg-[#D98A2B]/12 px-4 py-3 text-xs text-[#A86619] dark:text-[#E8A756]">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              {!toolsOk
+                ? language === "vi"
+                  ? "Thiếu công cụ yt-dlp hoặc ffmpeg. Vui lòng kiểm tra trong Cài đặt."
+                  : "Missing yt-dlp or ffmpeg. Please check Settings."
+                : language === "vi"
+                ? "Bạn chưa gắn Gemini API Key. Hãy mở Cài đặt để kết nối trước khi tìm nhạc."
+                : "API Key is missing. Open Settings to connect before discovering tracks."}
+            </span>
+          </div>
+          {onOpenSettings && (
+            <button
+              onClick={onOpenSettings}
+              className="btn-tactile rounded-lg border border-[#D98A2B]/40 bg-[var(--bg-surface)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)]"
+            >
+              {language === "vi" ? "Mở Cài đặt" : "Open Settings"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {status && ready && !hasCoreDna && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-4 py-3 text-xs text-[var(--text-primary)]">
+          <div className="flex items-center gap-2">
+            <SparkleTwinkleIcon className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+            <span>
+              {activeJob?.kind === "onboarding"
+                ? language === "vi"
+                  ? "Đang tạo Hồ sơ gu gốc... Chức năng Tìm nhạc sẽ sẵn sàng ngay khi hoàn tất."
+                  : "Building your Core Taste DNA... Discovery will unlock as soon as it finishes."
+                : language === "vi"
+                ? "Bạn cần tạo Hồ sơ gu gốc trước để AI hiểu gu nhạc và không tìm sai bài."
+                : "Create your Core Taste DNA first so AI knows your taste before searching."}
+            </span>
+          </div>
+          {onOpenOnboarding && (
+            <button
+              onClick={onOpenOnboarding}
+              className="btn-tactile rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)]"
+            >
+              {language === "vi" ? "Tạo hồ sơ gu ngay" : "Setup Taste DNA"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {otherJobRunning && hasCoreDna && (
+        <div className="rounded-2xl border border-[#D98A2B]/35 bg-[#D98A2B]/10 px-4 py-2.5 text-xs text-[#A86619] dark:text-[#E8A756]">
+          {language === "vi"
+            ? "App đang chạy một tác vụ khác. Vui lòng đợi xong hoặc bấm Dừng ở cột bên trái."
+            : "Another task is currently running. Please wait or click Stop in the sidebar."}
+        </div>
+      )}
 
       {playlists.length === 0 ? (
         <div className="animate-card-enter liquid-surface flex flex-col items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-16 text-center">
@@ -173,7 +279,7 @@ export function DiscoverView({
             />
             <button
               onClick={handleHunt}
-              disabled={hunting || !activePlaylistId}
+              disabled={hunting || !canHunt}
               onMouseEnter={() => setHoverBtn("hunt")}
               onMouseLeave={() => setHoverBtn((b) => (b === "hunt" ? null : b))}
               className="btn-tactile inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-2.5 text-sm font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
@@ -185,18 +291,50 @@ export function DiscoverView({
               )}
               <ScrambleText text={hunting ? L.hunting : L.huntButton} />
             </button>
+            {hunting && (
+              <button
+                onClick={handleStop}
+                onMouseEnter={() => setHoverBtn("stop")}
+                onMouseLeave={() => setHoverBtn((b) => (b === "stop" ? null : b))}
+                className="btn-tactile inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#E05A47]/40 bg-[#E05A47]/12 px-4 py-2.5 text-sm font-semibold text-[#C44432] hover:bg-[#E05A47]/20 dark:text-[#F07D6C]"
+              >
+                <StopSquareIcon hovered={hoverBtn === "stop"} className="h-3.5 w-3.5" />
+                {language === "vi" ? "Dừng" : "Stop"}
+              </button>
+            )}
           </div>
         </>
       )}
 
       {hunting && statusText && (
-        <div className="animate-card-enter flex items-center gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-xs text-[var(--text-secondary)] backdrop-blur-md">
-          <div className="flex h-3.5 items-end gap-0.5">
-            <span className="animate-eq-bar h-3 w-0.5 rounded-full bg-[var(--accent)]" />
-            <span className="animate-eq-bar h-3 w-0.5 rounded-full bg-[var(--accent)] [animation-delay:180ms]" />
-            <span className="animate-eq-bar h-3 w-0.5 rounded-full bg-[var(--accent)] [animation-delay:360ms]" />
+        <div className="animate-card-enter liquid-surface space-y-2 rounded-2xl border border-[var(--accent)]/25 bg-[var(--bg-surface)] px-4 py-3 text-xs text-[var(--text-secondary)]">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-3.5 shrink-0 items-end gap-0.5">
+                <span className="animate-eq-bar h-3 w-0.5 rounded-full bg-[var(--accent)]" />
+                <span className="animate-eq-bar h-3 w-0.5 rounded-full bg-[var(--accent)] [animation-delay:180ms]" />
+                <span className="animate-eq-bar h-3 w-0.5 rounded-full bg-[var(--accent)] [animation-delay:360ms]" />
+              </div>
+              <span className="truncate font-medium text-[var(--text-primary)]">{statusText}</span>
+            </div>
+            <span className="shrink-0 font-mono text-[11px] text-[var(--accent)]">
+              {tracks.length}/5
+            </span>
           </div>
-          <span className="truncate">{statusText}</span>
+          <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-muted)]">
+            <div
+              className="h-full rounded-full bg-[var(--accent)] transition-all duration-500 ease-out"
+              style={{ width: `${Math.max(12, Math.min(100, (tracks.length / 5) * 100))}%` }}
+            />
+            <div className="animate-shimmer pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+          </div>
+          {tracks.length > 0 && (
+            <div className="text-[11px] text-[#3B7358] dark:text-[#6EB593]">
+              {language === "vi"
+                ? `✨ Đã có ${tracks.length} bài khớp — bạn có thể bấm nghe ngay bên dưới trong lúc AI tải ngầm & lọc tiếp!`
+                : `✨ ${tracks.length} match(es) ready — start listening below while AI prefetches & auditions more!`}
+            </div>
+          )}
         </div>
       )}
 
@@ -240,6 +378,46 @@ export function DiscoverView({
           />
         ))}
       </div>
+
+      {previousTracks.length > 0 && (
+        <div className="space-y-2.5 pt-2">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              {language === "vi"
+                ? `Đã tìm thấy trước đó (${previousTracks.length})`
+                : `Previously found (${previousTracks.length})`}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setPreviousTracks([])}
+              className="text-[11px] text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
+            >
+              {language === "vi" ? "Dọn danh sách" : "Clear list"}
+            </button>
+          </div>
+          <div className="space-y-2">
+            {previousTracks.map((track, i) => (
+              <TrackCard
+                key={`prev-${track.videoId}`}
+                index={i}
+                track={track}
+                compactMode
+                language={language}
+                playlists={playlists}
+                defaultPlaylistId={activePlaylistId}
+                onRated={(updated) =>
+                  setPreviousTracks((prev) =>
+                    prev.map((tr) => (tr.videoId === updated.videoId ? updated : tr))
+                  )
+                }
+                onAddToPlaylist={onAddToPlaylist}
+                onOpenCreatePlaylist={onOpenCreatePlaylist}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+      <ScrollToTracksButton trackCount={tracks.length} language={language} />
     </div>
   );
 }

@@ -1,8 +1,9 @@
-import { Check, ExternalLink, Pause, Play, Plus, ShieldAlert, Zap } from "lucide-react";
+import { Check, ExternalLink, Pause, Play, ShieldAlert, Star, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { usePlayer } from "../context/PlayerContext";
 import { t } from "../i18n";
 import type { Language, Playlist, TrackRecord } from "../types";
+import { ChevronToggleIcon, PlusSpringIcon } from "./AnimatedIcons";
 import { ScrambleText } from "./ScrambleText";
 
 interface TrackCardProps {
@@ -10,6 +11,7 @@ interface TrackCardProps {
   language: Language;
   playlists: Playlist[];
   defaultPlaylistId?: string;
+  compactMode?: boolean;
   index?: number;
   onRated: (updated: TrackRecord, insight: string, dnaUpdated: boolean) => void;
   onAddToPlaylist: (playlistId: string, track: TrackRecord) => Promise<void>;
@@ -21,6 +23,7 @@ export function TrackCard({
   language,
   playlists,
   defaultPlaylistId,
+  compactMode = false,
   index = 0,
   onRated,
   onAddToPlaylist,
@@ -29,6 +32,14 @@ export function TrackCard({
   const L = t(language);
   const { currentTrack, isPlaying, playTrack } = usePlayer();
   const isCurrent = currentTrack?.videoId === track.videoId;
+
+  const [expanded, setExpanded] = useState(!compactMode);
+  const [hoverChevron, setHoverChevron] = useState(false);
+  const [hoverAdd, setHoverAdd] = useState(false);
+
+  useEffect(() => {
+    setExpanded(!compactMode);
+  }, [compactMode]);
 
   const [score, setScore] = useState<number>(
     track.userScore ?? Math.round(track.evaluation.predictedScore)
@@ -88,6 +99,96 @@ export function TrackCard({
     setTimeout(() => setAdded(false), 2000);
   };
 
+  if (!expanded) {
+    return (
+      <div
+        className="animate-card-enter liquid-surface flex items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 transition hover:border-[var(--border-strong)]"
+        style={{ animationDelay: `${Math.min(index * 28, 220)}ms` }}
+      >
+        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-[var(--bg-muted)] ring-1 ring-[var(--border-subtle)]">
+          <img src={track.thumbnail} alt={track.title} className="h-full w-full object-cover" />
+          <button
+            onClick={() => playTrack(track)}
+            className="absolute inset-0 flex items-center justify-center bg-black/35 text-white transition hover:bg-black/50"
+            title={L.playTrack}
+          >
+            {isCurrent && isPlaying ? (
+              <Pause className="h-3.5 w-3.5" />
+            ) : (
+              <Play className="ml-0.5 h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          className="min-w-0 flex-1 text-left"
+        >
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+              {track.title}
+            </span>
+            {track.evaluation.vetoTriggered && (
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#E05A47]" />
+            )}
+            {track.evaluation.instantHook && !track.evaluation.vetoTriggered && (
+              <Zap className="h-3 w-3 shrink-0 text-[#3B6FD4] dark:text-[#7AA3F0]" />
+            )}
+          </div>
+          <div className="truncate text-[11px] text-[var(--text-muted)]">
+            {track.channel} · {track.durationText}
+          </div>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${scoreTone}`}
+          >
+            {track.evaluation.predictedScore}/10
+          </span>
+          {typeof track.userScore === "number" && (
+            <span className="inline-flex items-center gap-0.5 rounded-full border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--accent)]">
+              <Star className="h-2.5 w-2.5 fill-current" />
+              {track.userScore}
+            </span>
+          )}
+          <button
+            onClick={handleAdd}
+            onMouseEnter={() => setHoverAdd(true)}
+            onMouseLeave={() => setHoverAdd(false)}
+            title={
+              playlists.length === 0
+                ? L.newPlaylist
+                : added
+                ? L.addedToPlaylist
+                : L.addToPlaylist
+            }
+            className="btn-tactile inline-flex h-7 items-center gap-1 rounded-lg bg-[#4E8B6E]/14 px-2 text-[11px] font-medium text-[#3B7358] hover:bg-[#4E8B6E]/22 dark:text-[#6EB593]"
+          >
+            {added ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <PlusSpringIcon hovered={hoverAdd} className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden sm:inline">
+              {added ? L.addedToPlaylist : "Playlist"}
+            </span>
+          </button>
+          <button
+            onClick={() => setExpanded(true)}
+            onMouseEnter={() => setHoverChevron(true)}
+            onMouseLeave={() => setHoverChevron(false)}
+            title={language === "vi" ? "Xem chi tiết" : "Expand details"}
+            className="btn-tactile flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <ChevronToggleIcon hovered={hoverChevron} expanded={false} className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="animate-card-enter card-elevate liquid-surface rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 hover:border-[var(--border-strong)]"
@@ -139,6 +240,15 @@ export function TrackCard({
               <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${scoreTone}`}>
                 <ScrambleText text={L.aiScore} />: {track.evaluation.predictedScore}/10
               </span>
+              <button
+                onClick={() => setExpanded(false)}
+                onMouseEnter={() => setHoverChevron(true)}
+                onMouseLeave={() => setHoverChevron(false)}
+                title={language === "vi" ? "Thu gọn 1 dòng" : "Collapse to compact row"}
+                className="btn-tactile flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <ChevronToggleIcon hovered={hoverChevron} expanded={true} className="h-4 w-4" />
+              </button>
             </div>
           </div>
 
@@ -263,9 +373,15 @@ export function TrackCard({
           )}
           <button
             onClick={handleAdd}
+            onMouseEnter={() => setHoverAdd(true)}
+            onMouseLeave={() => setHoverAdd(false)}
             className="inline-flex items-center gap-1 rounded-lg bg-[#4E8B6E]/14 px-3 py-1.5 text-xs font-medium text-[#3B7358] transition hover:bg-[#4E8B6E]/22 dark:text-[#6EB593]"
           >
-            {added ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            {added ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <PlusSpringIcon hovered={hoverAdd} className="h-3.5 w-3.5" />
+            )}
             <ScrambleText
               text={
                 playlists.length === 0

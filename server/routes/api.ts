@@ -1,15 +1,20 @@
-import { Router, type Response } from "express";
+import { Router, type Request, type Response } from "express";
+import { AiServiceError, getGeminiCooldowns } from "../services/ai/gemini.js";
 import { getProvider, isApiConfigured } from "../services/ai/index.js";
 import {
   checkDependencies,
   clearAudioCache,
   downloadAudio,
   extractVideoId,
+  fetchYouTubeMixCandidates,
   getCacheStats,
+  isLikelyDuplicateTitle,
+  prepareAudioForAi,
   searchYouTube,
   streamAudio,
 } from "../services/media.js";
 import {
+  clearHistory,
   createPlaylist,
   deletePlaylist,
   formatPlaylistProfile,
@@ -27,9 +32,92 @@ import {
   upsertHistoryTrack,
   USER_DATA_DIR,
 } from "../services/storage.js";
+import { getUsageSnapshot, resetUsageToday } from "../services/usage.js";
 import type { ChatMessage, CookiesBrowser, PlaylistColor, TrackRecord } from "../types.js";
 
 export const apiRouter = Router();
+
+type HeavyJobKind = "hunt" | "evaluate" | "onboarding" | "playlist_dna";
+
+let activeHeavyJob: {
+  id: string;
+  kind: HeavyJobKind;
+  controller: AbortController;
+} | null = null;
+
+function formatJobKindLabel(kind: HeavyJobKind, lang: "vi" | "en"): string {
+  if (lang === "en") {
+    if (kind === "onboarding") return "Taste DNA setup";
+    if (kind === "evaluate") return "Track evaluation";
+    if (kind === "playlist_dna") return "Playlist DNA builder";
+    return "Music discovery";
+  }
+  if (kind === "onboarding") return "Tạo hồ sơ gu gốc";
+  if (kind === "evaluate") return "Chấm điểm link";
+  if (kind === "playlist_dna") return "Tạo ADN cho Playlist";
+  return "Khám phá nhạc";
+}
+
+function tryStartHeavyJob(
+  kind: HeavyJobKind,
+  _req: Request,
+  res: Response,
+  lang: "vi" | "en"
+): { id: string; controller: AbortController } | null {
+  if (activeHeavyJob) {
+    const runningLabel = formatJobKindLabel(activeHeavyJob.kind, lang);
+    const msg =
+      lang === "en"
+        ? `${runningLabel} is currently running. Please wait for it to finish or click Stop first.`
+        : `Đang chạy tác vụ "${runningLabel}". Vui lòng đợi xong hoặc bấm Dừng trước khi chạy việc khác.`;
+    sendSse(res, "error", { message: msg, busy: true, runningKind: activeHeavyJob.kind });
+    res.end();
+    return null;
+  }
+  const id = `${kind}-${Date.now()}`;
+  const controller = new AbortController();
+  activeHeavyJob = { id, kind, controller };
+
+  res.on("close", () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+    if (activeHeavyJob?.id === id) {
+      activeHeavyJob = null;
+    }
+  });
+
+  return { id, controller };
+}
+
+function finishHeavyJob(id: string) {
+  if (activeHeavyJob?.id === id) {
+    activeHeavyJob = null;
+  }
+}
+
+function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function isFatalHuntError(err: unknown): boolean {
+  if (err instanceof AiServiceError) {
+    return err.code === "auth" || err.code === "quota_rpd" || err.code === "quota_rpm" || err.code === "aborted";
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes("429") || msg.includes("xác minh tài khoản");
+}
 
 function initSse(res: Response) {
   res.writeHead(200, {
@@ -56,7 +144,23 @@ apiRouter.get("/system/status", async (_req, res) => {
     hasCoreDna: dna.content.trim().length > 0,
     cacheStats: getCacheStats(),
     userDataPath: USER_DATA_DIR,
+    usage: getUsageSnapshot(getGeminiCooldowns()),
+    activeJob: activeHeavyJob ? { kind: activeHeavyJob.kind } : null,
   });
+});
+
+apiRouter.post("/usage/reset", (_req, res) => {
+  res.json(resetUsageToday());
+});
+
+apiRouter.post("/jobs/cancel", (_req, res) => {
+  if (activeHeavyJob) {
+    activeHeavyJob.controller.abort();
+    activeHeavyJob = null;
+    res.json({ cancelled: true });
+    return;
+  }
+  res.json({ cancelled: false });
 });
 
 apiRouter.get("/config", (_req, res) => {
@@ -113,72 +217,21 @@ apiRouter.put("/config", (req, res) => {
   res.json({ ok: true, language: next.language, theme: next.theme, provider: next.provider });
 });
 
-apiRouter.get("/gemini/models", async (_req, res) => {
-  const cfg = getConfig();
-  const key = cfg.geminiApiKey?.trim();
-  if (!key) {
-    res.json({ models: [] });
-    return;
-  }
-  try {
-    const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`
-    );
-    if (!resp.ok) {
-      res.status(resp.status).json({ models: [], error: `HTTP ${resp.status}` });
-      return;
-    }
-    const data = (await resp.json()) as {
-      models?: Array<{
-        name: string;
-        displayName?: string;
-        supportedGenerationMethods?: string[];
-      }>;
-    };
-    // Strictly keep only core multimodal Gemini Flash/Pro models suitable for audio/music analysis
-    const AUDIO_MODEL_ALLOWLIST =
-      /^gemini-3(\.\d+)?-(flash-lite|flash|pro)(-(preview|latest))?$/;
-    const FALLBACK_AUDIO_ALLOWLIST =
-      /^gemini-2\.5-(flash-lite|flash|pro)(-(preview|latest))?$/;
-
-    const allSupported = (data.models || [])
-      .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
-      .map((m) => ({
-        id: m.name.replace(/^models\//, ""),
-        displayName: m.displayName || m.name.replace(/^models\//, ""),
-      }));
-
-    const primary = allSupported.filter((m) => AUDIO_MODEL_ALLOWLIST.test(m.id));
-    const filtered =
-      primary.length > 0
-        ? primary
-        : allSupported.filter((m) => FALLBACK_AUDIO_ALLOWLIST.test(m.id));
-
-    const models = filtered.sort((a, b) => {
-      const rank = (id: string) => {
-        if (id === "gemini-3.5-flash-lite") return 0;
-        if (id === "gemini-3.8-flash") return 1;
-        if (id.startsWith("gemini-3") && id.includes("flash-lite")) return 2;
-        if (id.startsWith("gemini-3") && id.includes("flash")) return 3;
-        if (id.startsWith("gemini-3") && id.includes("pro")) return 4;
-        return 10;
-      };
-      return rank(a.id) - rank(b.id) || a.id.localeCompare(b.id);
-    });
-    res.json({ models });
-  } catch (err) {
-    res.status(500).json({
-      models: [],
-      error: err instanceof Error ? err.message : "Failed to list models",
-    });
-  }
-});
-
 apiRouter.get("/profile", (_req, res) => {
   res.json(getCoreDna());
 });
 
 apiRouter.put("/profile", (req, res) => {
+  if (activeHeavyJob?.kind === "onboarding") {
+    const lang = getConfig().language;
+    res.status(409).json({
+      error:
+        lang === "en"
+          ? "Taste DNA setup is currently running. Please wait or click Stop before saving manual edits."
+          : "Đang tạo hồ sơ gu gốc, vui lòng đợi xong hoặc bấm Dừng trước khi lưu chỉnh sửa thủ công.",
+    });
+    return;
+  }
   const { content } = req.body as { content?: string };
   if (typeof content !== "string") {
     res.status(400).json({ error: "content must be a string" });
@@ -225,6 +278,167 @@ apiRouter.put("/playlists/:id", (req, res) => {
 
 apiRouter.delete("/playlists/:id", (req, res) => {
   res.json({ deleted: deletePlaylist(req.params.id) });
+});
+
+apiRouter.post("/playlists/:id/build-dna", async (req, res) => {
+  initSse(res);
+  const config = getConfig();
+  const job = tryStartHeavyJob("playlist_dna", req, res, config.language);
+  if (!job) return;
+  const { signal } = job.controller;
+
+  try {
+    const playlist = getPlaylist(req.params.id);
+    if (!playlist) {
+      sendSse(res, "error", {
+        message: config.language === "en" ? "Playlist not found." : "Không tìm thấy Playlist.",
+      });
+      res.end();
+      return;
+    }
+
+    const {
+      referenceUrls = [],
+      userPrompt = "",
+      includeExistingTracks = true,
+    } = req.body as {
+      referenceUrls?: string[];
+      userPrompt?: string;
+      includeExistingTracks?: boolean;
+    };
+
+    const refIds = Array.from(
+      new Set(referenceUrls.map(extractVideoId).filter((x): x is string => Boolean(x)))
+    );
+    if (refIds.length > 5) {
+      sendSse(res, "error", {
+        message:
+          config.language === "en"
+            ? "Please use at most 5 reference links per Playlist DNA run."
+            : "Vui lòng dùng tối đa 5 link mẫu mỗi lần tạo ADN cho Playlist.",
+      });
+      res.end();
+      return;
+    }
+
+    const hasTracks = includeExistingTracks && playlist.tracks.length > 0;
+    if (refIds.length === 0 && !userPrompt.trim() && !hasTracks) {
+      sendSse(res, "error", {
+        message:
+          config.language === "en"
+            ? "Please paste 1–5 reference links, write a description, or add tracks to the playlist first."
+            : "Vui lòng dán 1–5 link mẫu, nhập mô tả gu nhạc, hoặc thêm bài vào playlist trước.",
+      });
+      res.end();
+      return;
+    }
+
+    const provider = getProvider(config);
+    const referenceAudios = [];
+    for (let i = 0; i < refIds.length; i++) {
+      if (signal.aborted) break;
+      sendSse(res, "status", {
+        message:
+          config.language === "en"
+            ? `Downloading reference track ${i + 1}/${refIds.length}...`
+            : `Đang tải bài mẫu ${i + 1}/${refIds.length}...`,
+      });
+      referenceAudios.push(await downloadAudio(refIds[i], undefined, signal));
+      if (i + 1 < refIds.length) await sleepWithSignal(700, signal);
+    }
+
+    if (signal.aborted) {
+      res.end();
+      return;
+    }
+
+    sendSse(res, "status", {
+      message:
+        config.language === "en"
+          ? "AI is crafting this playlist's Taste DNA..."
+          : "AI đang phân tích và viết ADN riêng cho Playlist...",
+    });
+
+    const markdown = await provider.buildPlaylistDna({
+      playlistName: playlist.name,
+      playlistDescription: playlist.description,
+      existingProfile: playlist.profileContent,
+      coreDna: getCoreDna().content,
+      referenceAudios,
+      existingTracks: includeExistingTracks
+        ? playlist.tracks.map((tr) => ({
+            title: tr.title,
+            channel: tr.channel,
+            summary: tr.evaluation?.summary,
+          }))
+        : [],
+      userPrompt,
+      language: config.language,
+      signal,
+    });
+
+    const updated = updatePlaylist(playlist.id, {
+      profileContent: markdown,
+      ...(refIds.length > 0 ? { seedVideoIds: refIds } : {}),
+    });
+    sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
+    sendSse(res, "done", { playlist: updated, profileContent: markdown });
+    res.end();
+  } catch (err) {
+    if (!signal.aborted) {
+      sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
+      sendSse(res, "error", {
+        message: err instanceof Error ? err.message : "Failed to build playlist DNA",
+      });
+    }
+    res.end();
+  } finally {
+    finishHeavyJob(job.id);
+  }
+});
+
+apiRouter.post("/playlists/:id/sync-core-dna", async (req, res) => {
+  const config = getConfig();
+  if (activeHeavyJob?.kind === "onboarding") {
+    res.status(409).json({
+      error:
+        config.language === "en"
+          ? "Taste DNA setup is currently running. Please wait before syncing."
+          : "Đang tạo hồ sơ gu gốc, vui lòng đợi xong trước khi đồng bộ.",
+    });
+    return;
+  }
+
+  const playlist = getPlaylist(req.params.id);
+  if (!playlist || !playlist.profileContent.trim()) {
+    res.status(400).json({
+      error:
+        config.language === "en"
+          ? "Playlist DNA is empty."
+          : "Hồ sơ ADN của Playlist đang trống.",
+    });
+    return;
+  }
+
+  try {
+    const provider = getProvider(config);
+    const result = await provider.syncPlaylistToCoreDna({
+      coreDna: getCoreDna().content,
+      playlistName: playlist.name,
+      playlistDna: playlist.profileContent,
+      language: config.language,
+    });
+    saveCoreDna(result.updatedCoreDna);
+    res.json({
+      updatedCoreDna: result.updatedCoreDna,
+      summary: result.summary,
+      usage: getUsageSnapshot(getGeminiCooldowns()),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Sync failed",
+    });
+  }
 });
 
 apiRouter.post("/playlists/:id/tracks", (req, res) => {
@@ -277,6 +491,11 @@ apiRouter.post("/cache/clear", (_req, res) => {
   res.json({ deleted, cacheStats: getCacheStats() });
 });
 
+apiRouter.post("/history/clear", (_req, res) => {
+  const deleted = clearHistory();
+  res.json({ deleted });
+});
+
 apiRouter.get("/audio/:videoId", async (req, res) => {
   const videoId = extractVideoId(req.params.videoId);
   if (!videoId) {
@@ -305,76 +524,154 @@ apiRouter.post("/onboarding/import", (req, res) => {
 
 apiRouter.post("/onboarding/build", async (req, res) => {
   initSse(res);
+  const config = getConfig();
+  const job = tryStartHeavyJob("onboarding", req, res, config.language);
+  if (!job) return;
+  const { signal } = job.controller;
   try {
-    const { likedUrls = [], dislikedUrls = [], notes = "" } = req.body as {
+    const {
+      likedUrls = [],
+      dislikedUrls = [],
+      likedItems = [],
+      dislikedItems = [],
+      globalVetos = [],
+      notes = "",
+    } = req.body as {
       likedUrls?: string[];
       dislikedUrls?: string[];
+      likedItems?: Array<{ url: string; tags?: string[]; note?: string }>;
+      dislikedItems?: Array<{ url: string; tags?: string[]; note?: string }>;
+      globalVetos?: string[];
       notes?: string;
     };
-    const config = getConfig();
     const provider = getProvider(config);
 
-    const likedIds = likedUrls.map(extractVideoId).filter((x): x is string => Boolean(x));
-    const dislikedIds = dislikedUrls.map(extractVideoId).filter((x): x is string => Boolean(x));
+    const normalizeItems = (
+      items: Array<{ url: string; tags?: string[]; note?: string }>,
+      fallbackUrls: string[]
+    ) => {
+      const source =
+        items.length > 0
+          ? items
+          : fallbackUrls.map((url) => ({ url, tags: [] as string[], note: "" }));
+      const seen = new Set<string>();
+      const out: Array<{ id: string; tags: string[]; note: string }> = [];
+      for (const item of source) {
+        const id = extractVideoId(item.url || "");
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        out.push({
+          id,
+          tags: Array.isArray(item.tags) ? item.tags.filter(Boolean).slice(0, 8) : [],
+          note: typeof item.note === "string" ? item.note.trim().slice(0, 240) : "",
+        });
+      }
+      return out;
+    };
 
-    if (likedIds.length === 0) {
-      sendSse(res, "error", { message: "Please provide at least 1 valid liked YouTube URL." });
+    const likedList = normalizeItems(likedItems, likedUrls);
+    const dislikedList = normalizeItems(dislikedItems, dislikedUrls);
+
+    if (likedList.length === 0) {
+      sendSse(res, "error", {
+        message:
+          config.language === "en"
+            ? "Please provide at least 1 valid liked YouTube URL."
+            : "Vui lòng dán ít nhất 1 link YouTube hợp lệ ở mục bài thích.",
+      });
+      res.end();
+      return;
+    }
+    if (likedList.length > 5 || dislikedList.length > 3) {
+      sendSse(res, "error", {
+        message:
+          config.language === "en"
+            ? "Please keep onboarding to at most 5 liked tracks and 3 disliked tracks to avoid quota overload."
+            : "Vui lòng chỉ nhập tối đa 5 bài thích và 3 bài ghét mỗi lần để AI nghe kỹ và tránh quá tải quota.",
+      });
       res.end();
       return;
     }
 
-    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const likedAudios = [];
-    for (let i = 0; i < likedIds.length; i++) {
+    for (let i = 0; i < likedList.length; i++) {
+      if (signal.aborted) break;
       sendSse(res, "status", {
         step: "downloading",
-        message: `Downloading liked track ${i + 1}/${likedIds.length}...`,
+        message:
+          config.language === "en"
+            ? `Downloading liked track ${i + 1}/${likedList.length}...`
+            : `Đang tải bài thích ${i + 1}/${likedList.length}...`,
       });
-      likedAudios.push(await downloadAudio(likedIds[i]));
-      if (i + 1 < likedIds.length) await sleep(800);
+      const dl = await downloadAudio(likedList[i].id, undefined, signal);
+      likedAudios.push({ ...dl, tags: likedList[i].tags, note: likedList[i].note });
+      if (i + 1 < likedList.length) await sleepWithSignal(800, signal);
     }
 
     const dislikedAudios = [];
-    for (let i = 0; i < dislikedIds.length; i++) {
+    for (let i = 0; i < dislikedList.length; i++) {
+      if (signal.aborted) break;
       sendSse(res, "status", {
         step: "downloading",
-        message: `Downloading disliked track ${i + 1}/${dislikedIds.length}...`,
+        message:
+          config.language === "en"
+            ? `Downloading disliked track ${i + 1}/${dislikedList.length}...`
+            : `Đang tải bài ghét ${i + 1}/${dislikedList.length}...`,
       });
-      dislikedAudios.push(await downloadAudio(dislikedIds[i]));
-      if (i + 1 < dislikedIds.length) await sleep(800);
+      const dl = await downloadAudio(dislikedList[i].id, undefined, signal);
+      dislikedAudios.push({ ...dl, tags: dislikedList[i].tags, note: dislikedList[i].note });
+      if (i + 1 < dislikedList.length) await sleepWithSignal(800, signal);
+    }
+
+    if (signal.aborted) {
+      res.end();
+      return;
     }
 
     sendSse(res, "status", {
       step: "synthesizing",
-      message: "AI is listening to your reference tracks and building Core Taste DNA...",
+      message:
+        config.language === "en"
+          ? "AI is listening to your reference tracks and building Core Taste DNA..."
+          : "AI đang nghe các bài mẫu kèm cảm nhận của bạn để tổng hợp Hồ sơ gu gốc...",
     });
 
     const markdown = await provider.synthesizeOnboardingDna({
       likedAudios,
       dislikedAudios,
+      globalVetos: Array.isArray(globalVetos) ? globalVetos.filter(Boolean).slice(0, 10) : [],
       userNotes: notes,
       language: config.language,
+      signal,
     });
 
     const saved = saveCoreDna(markdown);
+    saveConfig({ seedVideoIds: likedList.map((item) => item.id) });
+    sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
     sendSse(res, "done", saved);
     res.end();
   } catch (err) {
-    sendSse(res, "error", { message: err instanceof Error ? err.message : "Onboarding failed" });
+    if (!signal.aborted) {
+      sendSse(res, "error", { message: err instanceof Error ? err.message : "Onboarding failed" });
+    }
     res.end();
+  } finally {
+    finishHeavyJob(job.id);
   }
 });
 
 apiRouter.post("/evaluate", async (req, res) => {
   initSse(res);
+  const config = getConfig();
+  const job = tryStartHeavyJob("evaluate", req, res, config.language);
+  if (!job) return;
+  const { signal } = job.controller;
   try {
-    const { urls = [], playlistId, vibeId } = req.body as {
+    const { urls = [], playlistId } = req.body as {
       urls?: string[];
       playlistId?: string;
-      vibeId?: string;
     };
-    const targetPlaylistId = playlistId || vibeId;
-    const config = getConfig();
+    const targetPlaylistId = playlistId;
     const provider = getProvider(config);
     const dna = getCoreDna().content;
     const playlist = targetPlaylistId ? getPlaylist(targetPlaylistId) : null;
@@ -385,13 +682,42 @@ apiRouter.post("/evaluate", async (req, res) => {
     );
 
     if (videoIds.length === 0) {
-      sendSse(res, "error", { message: "No valid YouTube URLs found." });
+      sendSse(res, "error", {
+        message:
+          config.language === "en"
+            ? "No valid YouTube URLs found."
+            : "Không tìm thấy link YouTube hợp lệ nào.",
+      });
+      res.end();
+      return;
+    }
+    if (videoIds.length > 10) {
+      sendSse(res, "error", {
+        message:
+          config.language === "en"
+            ? "Please evaluate at most 10 links per batch to avoid hitting API rate limits."
+            : "Vui lòng chấm tối đa 10 link mỗi lần để tránh chạm giới hạn tốc độ API.",
+      });
       res.end();
       return;
     }
 
+    const prefetchEvaluateTrack = (id: string) =>
+      downloadAudio(id, undefined, signal).then(async (dl) => {
+        if (!signal.aborted) {
+          await prepareAudioForAi(dl.audioPath, dl.meta.durationSec, "evaluate", signal).catch(
+            () => {}
+          );
+        }
+        return dl;
+      });
+
     const results: TrackRecord[] = [];
+    let nextPrefetch: Promise<{ audioPath: string; meta: import("../services/media.js").MediaMeta }> | null =
+      null;
+
     for (let i = 0; i < videoIds.length; i++) {
+      if (signal.aborted) break;
       const id = videoIds[i];
       sendSse(res, "status", {
         current: i + 1,
@@ -399,7 +725,17 @@ apiRouter.post("/evaluate", async (req, res) => {
         videoId: id,
         phase: "downloading",
       });
-      const { audioPath, meta } = await downloadAudio(id);
+      const { audioPath, meta } = nextPrefetch
+        ? await nextPrefetch
+        : await prefetchEvaluateTrack(id);
+      nextPrefetch = null;
+      if (signal.aborted) break;
+
+      // Pipeline prefetch for the next track while AI listens to the current track
+      if (i + 1 < videoIds.length && !signal.aborted) {
+        nextPrefetch = prefetchEvaluateTrack(videoIds[i + 1]);
+        nextPrefetch.catch(() => {});
+      }
 
       sendSse(res, "status", {
         current: i + 1,
@@ -414,6 +750,7 @@ apiRouter.post("/evaluate", async (req, res) => {
         coreDna: dna,
         vibeContent: playlistProfile,
         language: config.language,
+        signal,
       });
 
       const record: TrackRecord = {
@@ -425,117 +762,331 @@ apiRouter.post("/evaluate", async (req, res) => {
       upsertHistoryTrack(record);
       results.push(record);
       sendSse(res, "track", record);
+      sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
+
+      if (i + 1 < videoIds.length && !signal.aborted) {
+        await sleepWithSignal(800, signal);
+      }
     }
 
-    sendSse(res, "done", { tracks: results });
+    if (!signal.aborted) {
+      sendSse(res, "done", { tracks: results });
+    }
     res.end();
   } catch (err) {
-    sendSse(res, "error", { message: err instanceof Error ? err.message : "Evaluation failed" });
+    if (!signal.aborted) {
+      sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
+      sendSse(res, "error", { message: err instanceof Error ? err.message : "Evaluation failed" });
+    }
     res.end();
+  } finally {
+    finishHeavyJob(job.id);
   }
 });
 
 apiRouter.post("/hunt", async (req, res) => {
   initSse(res);
+  const config = getConfig();
+  const job = tryStartHeavyJob("hunt", req, res, config.language);
+  if (!job) return;
+  const { signal } = job.controller;
   try {
-    const { playlistId, vibeId, prompt = "", targetCount = 5 } = req.body as {
+    const { playlistId, prompt = "", targetCount = 5 } = req.body as {
       playlistId?: string;
-      vibeId?: string;
       prompt?: string;
       targetCount?: number;
     };
-    const targetPlaylistId = playlistId || vibeId;
+    const targetPlaylistId = playlistId;
 
-    const config = getConfig();
     const provider = getProvider(config);
     const dna = getCoreDna().content;
-    const playlist = targetPlaylistId ? getPlaylist(targetPlaylistId) : null;
-    const playlistProfile = formatPlaylistProfile(playlist);
-    const history = getHistory();
-    const seenIds = new Set(history.map((h) => h.videoId));
-
-    sendSse(res, "status", { phase: "queries", message: "Generating search queries from your DNA..." });
-    const queries = await provider.generateSearchQueries({
-      coreDna: dna,
-      vibeContent: playlistProfile,
-      userPrompt: prompt,
-      excludeTitles: history.slice(0, 25).map((h) => h.title),
-      isExplore: Boolean(playlist?.isExplore),
-      language: config.language,
-    });
-
-    sendSse(res, "status", {
-      phase: "searching",
-      queries,
-      message: "Searching YouTube candidates...",
-    });
-
-    const rawCandidates = await searchYouTube(queries, 4);
-    const candidates = rawCandidates.filter((c) => !seenIds.has(c.videoId)).slice(0, 10);
-
-    if (candidates.length === 0) {
-      sendSse(res, "error", { message: "No fresh YouTube candidates found. Try adjusting your prompt or playlist profile." });
+    if (!dna.trim()) {
+      sendSse(res, "error", {
+        message:
+          config.language === "en"
+            ? "Please create your Core Taste DNA first before discovering tracks."
+            : "Bạn cần tạo xong Hồ sơ gu gốc trước khi dùng chức năng Tìm nhạc.",
+      });
       res.end();
       return;
     }
+    const playlist = targetPlaylistId ? getPlaylist(targetPlaylistId) : null;
+    const playlistProfile = formatPlaylistProfile(playlist);
+    const history = getHistory();
+    // Smart scoping: only block tracks already inside THIS playlist + tracks recently vetoed/low-scored (< 6.5)
+    // so creating a new playlist or re-testing doesn't permanently starve top YouTube matches.
+    const blockedIds = new Set<string>();
+    const blockedTitles: string[] = [];
 
-    const accepted: TrackRecord[] = [];
-    const dropped: Array<{ title: string; score: number; reason: string }> = [];
-
-    for (let i = 0; i < candidates.length && accepted.length < targetCount; i++) {
-      const c = candidates[i];
-      try {
-        sendSse(res, "status", {
-          phase: "auditioning",
-          index: i + 1,
-          poolSize: candidates.length,
-          acceptedCount: accepted.length,
-          targetCount,
-          title: c.title,
-        });
-
-        const { audioPath, meta } = await downloadAudio(c.videoId, c);
-        const evaluation = await provider.evaluateAudio({
-          audioPath,
-          meta,
-          coreDna: dna,
-          vibeContent: playlistProfile || undefined,
-          language: config.language,
-        });
-
-        const record: TrackRecord = {
-          ...meta,
-          playlistId: playlist?.id,
-          evaluation,
-          evaluatedAt: new Date().toISOString(),
-        };
-        upsertHistoryTrack(record);
-
-        if (evaluation.vetoTriggered || evaluation.predictedScore < 6.5) {
-          dropped.push({
-            title: meta.title,
-            score: evaluation.predictedScore,
-            reason: evaluation.vetoReason || evaluation.summary,
-          });
-          sendSse(res, "dropped", {
-            title: meta.title,
-            score: evaluation.predictedScore,
-            reason: evaluation.vetoReason || evaluation.summary,
-          });
-        } else {
-          accepted.push(record);
-          sendSse(res, "track", record);
-        }
-      } catch {
-        // skip single broken candidate
+    if (playlist) {
+      for (const tr of playlist.tracks) {
+        blockedIds.add(tr.videoId);
+        blockedTitles.push(tr.title);
+      }
+    }
+    for (const h of history) {
+      const lowScore =
+        h.evaluation.vetoTriggered ||
+        h.evaluation.predictedScore < 6.5 ||
+        (typeof h.userScore === "number" && h.userScore < 6.5);
+      if (lowScore) {
+        blockedIds.add(h.videoId);
       }
     }
 
-    sendSse(res, "done", { tracks: accepted, dropped });
+    // Build positive anchors & YouTube Radio Mix seed IDs (playlist-first, fallback to top-rated / onboarding seeds)
+    const positiveAnchors: string[] = [];
+    const mixSeedIds: string[] = [];
+
+    if (playlist) {
+      for (const id of playlist.seedVideoIds || []) mixSeedIds.push(id);
+      for (const tr of playlist.tracks.slice(0, 4)) {
+        mixSeedIds.push(tr.videoId);
+        positiveAnchors.push(`${tr.title} — ${tr.channel}`);
+      }
+    }
+    const topRated = history
+      .filter(
+        (h) =>
+          (!playlist || h.playlistId === playlist.id || positiveAnchors.length < 3) &&
+          ((typeof h.userScore === "number" && h.userScore >= 8) ||
+            (!h.evaluation.vetoTriggered && h.evaluation.predictedScore >= 8))
+      )
+      .slice(0, 4);
+    for (const tr of topRated) {
+      mixSeedIds.push(tr.videoId);
+      if (positiveAnchors.length < 6) {
+        positiveAnchors.push(`${tr.title} — ${tr.channel}`);
+      }
+    }
+    for (const id of config.seedVideoIds || []) {
+      mixSeedIds.push(id);
+    }
+
+    const filterFreshUniqueCandidates = (
+      raw: import("../services/media.js").MediaMeta[],
+      alreadyQueuedIds: Set<string>,
+      alreadyQueuedTitles: string[]
+    ) => {
+      const channelCounts = new Map<string, number>();
+      const out: import("../services/media.js").MediaMeta[] = [];
+      for (const c of raw) {
+        if (blockedIds.has(c.videoId) || alreadyQueuedIds.has(c.videoId)) continue;
+        // Skip duplicate remixes / re-uploads of the exact same song across channels
+        if (alreadyQueuedTitles.some((t) => isLikelyDuplicateTitle(c.title, t))) {
+          continue;
+        }
+        const chKey = (c.channel || "").trim().toLowerCase();
+        const chCount = channelCounts.get(chKey) || 0;
+        if (chKey && chCount >= 2) continue;
+
+        alreadyQueuedIds.add(c.videoId);
+        alreadyQueuedTitles.push(c.title);
+        if (chKey) channelCounts.set(chKey, chCount + 1);
+        out.push(c);
+      }
+      return out;
+    };
+
+    const prefetchCandidate = (cand: import("../services/media.js").MediaMeta) =>
+      downloadAudio(cand.videoId, cand, signal).then(async (dl) => {
+        if (!signal.aborted) {
+          await prepareAudioForAi(dl.audioPath, dl.meta.durationSec, "evaluate", signal).catch(
+            () => {}
+          );
+        }
+        return dl;
+      });
+
+    const accepted: TrackRecord[] = [];
+    const dropped: Array<{ title: string; score: number; reason: string }> = [];
+    const queuedIds = new Set<string>();
+    const queuedTitles = [...blockedTitles];
+    const MAX_AUDITIONS = Math.max(targetCount * 3, 16);
+    let totalAuditioned = 0;
+    let fatalStopped = false;
+
+    for (let round = 1; round <= 2 && accepted.length < targetCount && totalAuditioned < MAX_AUDITIONS; round++) {
+      if (signal.aborted || fatalStopped) break;
+
+      sendSse(res, "status", {
+        phase: "queries",
+        message:
+          round === 1
+            ? config.language === "en"
+              ? "Crafting targeted search queries & seed mixes from your DNA..."
+              : "Đang tạo từ khóa chuẩn & quét nguồn liên quan từ bài mẫu của bạn..."
+            : config.language === "en"
+            ? `Finding replacement tracks (${accepted.length}/${targetCount} matched so far)...`
+            : `Đang tìm thêm bài thay thế để đủ số lượng (${accepted.length}/${targetCount} bài khớp)...`,
+      });
+
+      const queries = await provider.generateSearchQueries({
+        coreDna: dna,
+        vibeContent: playlistProfile,
+        userPrompt:
+          round === 1
+            ? prompt
+            : `${prompt ? `${prompt}. ` : ""}Need fresh different tracks in the exact same core style/artists to replace vetoed tracks.`,
+        positiveAnchors,
+        excludeTitles: queuedTitles.slice(-10),
+        isExplore: Boolean(playlist?.isExplore),
+        language: config.language,
+        signal,
+      });
+      sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
+
+      if (signal.aborted) break;
+
+      sendSse(res, "status", {
+        phase: "searching",
+        queries,
+        message:
+          config.language === "en"
+            ? "Pulling YouTube seed mixes & searching candidates..."
+            : "Đang kéo bài liên quan từ bài mẫu & lọc trùng trên YouTube...",
+      });
+
+      // Hybrid discovery on Round 1: blend YouTube Radio Mix of loved seeds FIRST + smart search results
+      const [mixCandidates, searchCandidates] = await Promise.all([
+        round === 1 && !playlist?.isExplore && mixSeedIds.length > 0
+          ? fetchYouTubeMixCandidates(mixSeedIds, 7, signal)
+          : Promise.resolve([]),
+        searchYouTube(queries, 5, signal),
+      ]);
+
+      // Interleave mix candidates & search candidates so we get high-relevance related tracks + fresh query discoveries
+      const blendedRaw: import("../services/media.js").MediaMeta[] = [];
+      const maxLen = Math.max(mixCandidates.length, searchCandidates.length);
+      for (let k = 0; k < maxLen; k++) {
+        if (k < mixCandidates.length) blendedRaw.push(mixCandidates[k]);
+        if (k < searchCandidates.length) blendedRaw.push(searchCandidates[k]);
+      }
+
+      const remainingBudget = MAX_AUDITIONS - totalAuditioned;
+      const candidates = filterFreshUniqueCandidates(
+        blendedRaw,
+        queuedIds,
+        queuedTitles
+      ).slice(0, remainingBudget);
+
+      if (signal.aborted) break;
+
+      if (candidates.length === 0) {
+        if (round === 1 && accepted.length === 0) {
+          sendSse(res, "error", {
+            message:
+              config.language === "en"
+                ? "No fresh YouTube candidates found. Try adjusting your prompt or playlist profile."
+                : "Không tìm thấy bài mới nào (không trùng lặp). Hãy thử đổi mô tả tìm kiếm hoặc hồ sơ playlist.",
+          });
+          res.end();
+          return;
+        }
+        break;
+      }
+
+      let nextPrefetch: Promise<{
+        audioPath: string;
+        meta: import("../services/media.js").MediaMeta;
+      }> | null = null;
+
+      for (let i = 0; i < candidates.length && accepted.length < targetCount; i++) {
+        if (signal.aborted) break;
+        const c = candidates[i];
+        totalAuditioned += 1;
+        try {
+          sendSse(res, "status", {
+            phase: "auditioning",
+            index: totalAuditioned,
+            poolSize: totalAuditioned + (candidates.length - i - 1),
+            acceptedCount: accepted.length,
+            targetCount,
+            title: c.title,
+          });
+
+          const { audioPath, meta } = nextPrefetch
+            ? await nextPrefetch
+            : await prefetchCandidate(c);
+          nextPrefetch = null;
+          if (signal.aborted) break;
+
+          // Prefetch & compress next candidate while Gemini evaluates the current one
+          if (i + 1 < candidates.length && accepted.length < targetCount && !signal.aborted) {
+            nextPrefetch = prefetchCandidate(candidates[i + 1]);
+            nextPrefetch.catch(() => {});
+          }
+
+          const evaluation = await provider.evaluateAudio({
+            audioPath,
+            meta,
+            coreDna: dna,
+            vibeContent: playlistProfile || undefined,
+            language: config.language,
+            signal,
+          });
+
+          const record: TrackRecord = {
+            ...meta,
+            playlistId: playlist?.id,
+            evaluation,
+            evaluatedAt: new Date().toISOString(),
+          };
+          upsertHistoryTrack(record);
+          blockedIds.add(record.videoId);
+
+          if (evaluation.vetoTriggered || evaluation.predictedScore < 6.5) {
+            dropped.push({
+              title: meta.title,
+              score: evaluation.predictedScore,
+              reason: evaluation.vetoReason || evaluation.summary,
+            });
+            sendSse(res, "dropped", {
+              title: meta.title,
+              score: evaluation.predictedScore,
+              reason: evaluation.vetoReason || evaluation.summary,
+            });
+          } else {
+            accepted.push(record);
+            sendSse(res, "track", record);
+          }
+          sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
+
+          if (i + 1 < candidates.length && accepted.length < targetCount && !signal.aborted) {
+            await sleepWithSignal(800, signal);
+          }
+        } catch (err) {
+          nextPrefetch = null;
+          if (signal.aborted) break;
+          if (isFatalHuntError(err)) {
+            fatalStopped = true;
+            sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
+            sendSse(res, "error", {
+              message:
+                err instanceof Error
+                  ? err.message
+                  : "Hunt stopped due to rate limit or auth error",
+            });
+            break;
+          }
+          // skip single broken candidate
+        }
+      }
+    }
+
+    if (!signal.aborted) {
+      sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
+      sendSse(res, "done", { tracks: accepted, dropped });
+    }
     res.end();
   } catch (err) {
-    sendSse(res, "error", { message: err instanceof Error ? err.message : "Hunt failed" });
+    if (!signal.aborted) {
+      sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
+      sendSse(res, "error", { message: err instanceof Error ? err.message : "Hunt failed" });
+    }
     res.end();
+  } finally {
+    finishHeavyJob(job.id);
   }
 });
 
@@ -569,7 +1120,10 @@ apiRouter.post("/rate", async (req, res) => {
   let learnedInsight = "";
   let dnaUpdated = false;
 
-  if (isApiConfigured(config)) {
+  const scoreDelta = Math.abs(userScore - (existing.evaluation?.predictedScore ?? userScore));
+  const shouldCallAi = scoreDelta >= 1.5 || userNote.trim().length > 0;
+
+  if (shouldCallAi && isApiConfigured(config)) {
     try {
       const provider = getProvider(config);
       const dna = getCoreDna().content;
@@ -603,10 +1157,9 @@ apiRouter.delete("/chat", (_req, res) => {
 });
 
 apiRouter.post("/chat", async (req, res) => {
-  const { message, playlistId, vibeId } = req.body as {
+  const { message, playlistId } = req.body as {
     message?: string;
     playlistId?: string;
-    vibeId?: string;
   };
   if (!message?.trim()) {
     res.status(400).json({ error: "Message is empty" });
@@ -626,7 +1179,7 @@ apiRouter.post("/chat", async (req, res) => {
   try {
     const provider = getProvider(config);
     const dna = getCoreDna().content;
-    const targetId = playlistId || vibeId;
+    const targetId = playlistId;
     const playlist = targetId ? getPlaylist(targetId) : null;
     const playlistProfile = playlist ? formatPlaylistProfile(playlist) : undefined;
     const result = await provider.chat({

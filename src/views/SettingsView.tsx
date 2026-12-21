@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  ExternalLink,
   FolderOpen,
   HardDrive,
   Save,
@@ -8,6 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ActivityPulseIcon, RefreshSpinIcon } from "../components/AnimatedIcons";
 import { ScrambleText } from "../components/ScrambleText";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { t } from "../i18n";
@@ -39,6 +41,10 @@ export function SettingsView({
   const [compatModel, setCompatModel] = useState("");
   const [compatKey, setCompatKey] = useState("");
   const [saved, setSaved] = useState(false);
+  const [historyCleared, setHistoryCleared] = useState(false);
+  const [hoverReset, setHoverReset] = useState(false);
+  const [hoverClearHistory, setHoverClearHistory] = useState(false);
+  const [hoverUsage, setHoverUsage] = useState(false);
 
   useEffect(() => {
     void (async () => {
@@ -87,6 +93,26 @@ export function SettingsView({
     await fetch("/api/cache/clear", { method: "POST" });
     onUpdated();
   };
+
+  const handleResetUsage = async () => {
+    await fetch("/api/usage/reset", { method: "POST" });
+    onUpdated();
+  };
+
+  const handleClearHistory = async () => {
+    await fetch("/api/history/clear", { method: "POST" });
+    setHistoryCleared(true);
+    setTimeout(() => setHistoryCleared(false), 2200);
+    onUpdated();
+  };
+
+  const usage = status?.usage;
+  const formatTokens = (n: number) =>
+    n >= 1_000_000
+      ? `${(n / 1_000_000).toFixed(2)}M`
+      : n >= 1000
+      ? `${(n / 1000).toFixed(1)}k`
+      : String(n);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -163,12 +189,23 @@ export function SettingsView({
         {provider === "gemini" ? (
           <div className="space-y-3">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-                {L.geminiKeyLabel}{" "}
-                {config?.hasGeminiKey && (
-                  <span className="ml-2 font-mono text-[#4E8B6E]">({config.geminiKeyMasked})</span>
-                )}
-              </label>
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  {L.geminiKeyLabel}{" "}
+                  {config?.hasGeminiKey && (
+                    <span className="ml-2 font-mono text-[#4E8B6E]">({config.geminiKeyMasked})</span>
+                  )}
+                </label>
+                <a
+                  href={`https://aistudio.google.com/apikey?hl=${language}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] hover:opacity-90"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  {language === "vi" ? "Lấy API Key miễn phí" : "Get free API Key"}
+                </a>
+              </div>
               <input
                 type="password"
                 value={geminiKey}
@@ -307,7 +344,7 @@ export function SettingsView({
               <ScrambleText text={L.clearCacheBtn} />
             </button>
           </div>
-          <div className="mt-3 flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-3.5 w-3.5 text-[#4E8B6E]" />
               <span>
@@ -315,18 +352,156 @@ export function SettingsView({
                 {((status?.cacheStats.totalBytes ?? 0) / (1024 * 1024)).toFixed(1)} MB
               </span>
             </div>
-            {window.favSongsDesktop?.isDesktop && (
+            <div className="flex items-center gap-1.5">
               <button
-                onClick={() => window.favSongsDesktop?.openUserDataFolder()}
-                className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[#C99B1D]/40 bg-[#E5B82A]/14 px-2.5 py-1 text-xs font-medium text-[#9A7209] hover:bg-[#E5B82A]/24 dark:text-[#F0C84B]"
+                onClick={() => void handleClearHistory()}
+                onMouseEnter={() => setHoverClearHistory(true)}
+                onMouseLeave={() => setHoverClearHistory(false)}
+                className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
-                <FolderOpen className="h-3.5 w-3.5" />
-                user-data
+                <RefreshSpinIcon hovered={hoverClearHistory} className="h-3 w-3" />
+                {historyCleared
+                  ? language === "vi"
+                    ? "Đã xóa lịch sử!"
+                    : "History cleared!"
+                  : language === "vi"
+                  ? "Đặt lại lịch sử lọc"
+                  : "Reset filter history"}
               </button>
-            )}
+              {window.favSongsDesktop?.isDesktop && (
+                <button
+                  onClick={() => window.favSongsDesktop?.openUserDataFolder()}
+                  className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[#C99B1D]/40 bg-[#E5B82A]/14 px-2.5 py-1 text-xs font-medium text-[#9A7209] hover:bg-[#E5B82A]/24 dark:text-[#F0C84B]"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  user-data
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
+
+      {status?.apiConfigured && usage && (
+        <div
+          onMouseEnter={() => setHoverUsage(true)}
+          onMouseLeave={() => setHoverUsage(false)}
+          className="liquid-surface space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+              <ActivityPulseIcon hovered={hoverUsage} className="h-4 w-4 text-[#4E8B6E]" />
+              <ScrambleText
+                text={
+                  language === "vi"
+                    ? `Thống kê sử dụng API hôm nay (${usage.date})`
+                    : `Today's API Usage (${usage.date})`
+                }
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              {status.provider === "gemini" && (
+                <a
+                  href={`https://aistudio.google.com/usage?hl=${language}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  AI Studio Quota
+                </a>
+              )}
+              <button
+                onClick={() => void handleResetUsage()}
+                onMouseEnter={() => setHoverReset(true)}
+                onMouseLeave={() => setHoverReset(false)}
+                className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <RefreshSpinIcon hovered={hoverReset} className="h-3 w-3" />
+                {language === "vi" ? "Đặt lại" : "Reset"}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3">
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {language === "vi" ? "Requests hôm nay" : "Requests today"}
+              </div>
+              <div className="mt-1 text-lg font-semibold tabular-nums text-[var(--text-primary)]">
+                {usage.requestsToday}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3">
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {language === "vi" ? "Tokens hôm nay" : "Tokens today"}
+              </div>
+              <div className="mt-1 text-lg font-semibold tabular-nums text-[var(--text-primary)]">
+                {formatTokens(usage.totalTokensToday)}
+              </div>
+              <div className="text-[10px] tabular-nums text-[var(--text-muted)]">
+                In {formatTokens(usage.promptTokensToday)} · Out {formatTokens(usage.outputTokensToday)}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3">
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {language === "vi" ? "RPM (1 phút qua)" : "RPM (last 1m)"}
+              </div>
+              <div className="mt-1 text-lg font-semibold tabular-nums text-[var(--text-primary)]">
+                {usage.requestsLastMinute}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3">
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {language === "vi" ? "Audio tiết kiệm" : "Audio trimmed"}
+              </div>
+              <div className="mt-1 text-lg font-semibold tabular-nums text-[#4E8B6E]">
+                {usage.audioSecondsSavedToday >= 60
+                  ? `${Math.floor(usage.audioSecondsSavedToday / 60)}m ${usage.audioSecondsSavedToday % 60}s`
+                  : `${usage.audioSecondsSavedToday}s`}
+              </div>
+            </div>
+          </div>
+
+          {usage.cooldownModels.length > 0 && (
+            <div className="flex items-start gap-2 rounded-xl border border-[#D98A2B]/35 bg-[#D98A2B]/12 px-3 py-2 text-xs text-[#A86619] dark:text-[#E8A756]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <div>
+                {language === "vi" ? "Model đang tạm nghỉ (cooldown): " : "Models in cooldown: "}
+                <span className="font-mono">
+                  {usage.cooldownModels.map((c) => `${c.model} (${c.retryAfterSec}s)`).join(", ")}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {Object.keys(usage.byModel).length > 0 && (
+            <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-secondary)]">
+              <div className="font-medium text-[var(--text-primary)]">
+                {language === "vi" ? "Chi tiết theo model" : "Per-model breakdown"}
+              </div>
+              {Object.entries(usage.byModel).map(([model, entry]) => (
+                <div key={model} className="flex items-center justify-between gap-2 font-mono">
+                  <span className="truncate text-[var(--text-secondary)]">{model}</span>
+                  <span className="shrink-0 tabular-nums text-[var(--text-primary)]">
+                    {entry.requests} req · {formatTokens(entry.totalTokens)} tok
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="text-[11px] text-[var(--text-muted)]">
+            {language === "vi"
+              ? "Hệ thống tự động nén stereo 64kbps sắc nét & cắt gọn đoạn đại diện cho bài dài để giảm ~60% token audio."
+              : "Audio is automatically encoded at 64kbps stereo and highlight-sliced on long tracks to save ~60% tokens."}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

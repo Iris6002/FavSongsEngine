@@ -1,14 +1,24 @@
+import type { TrackEvaluation } from "../../types.js";
+import { recordAiUsage } from "../usage.js";
 import type {
   AIProvider,
+  BuildPlaylistDnaInput,
   ChatInput,
   ChatResult,
   EvaluateAudioInput,
   EvolveDnaInput,
   EvolveDnaResult,
   SearchQueriesInput,
+  SyncPlaylistToCoreInput,
+  SyncPlaylistToCoreResult,
   SynthesizeDnaInput,
 } from "./types.js";
-import type { TrackEvaluation } from "../../types.js";
+
+function clipText(str: string, maxChars: number): string {
+  const trimmed = (str || "").trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  return `${trimmed.slice(0, maxChars)}\n...(trimmed)`;
+}
 
 export class OpenAICompatProvider implements AIProvider {
   readonly name = "OpenAI-Compatible";
@@ -23,27 +33,49 @@ export class OpenAICompatProvider implements AIProvider {
     this.model = model;
   }
 
-  private async complete(prompt: string, jsonMode = false): Promise<string> {
-    const res = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify({
+  private async complete(prompt: string, jsonMode = false, signal?: AbortSignal): Promise<string> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45_000);
+    const onExternalAbort = () => controller.abort();
+    signal?.addEventListener("abort", onExternalAbort, { once: true });
+
+    try {
+      const res = await fetch(`${this.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: this.model,
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.4,
+          ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`OpenAI-compatible API error (${res.status}): ${await res.text()}`);
+      }
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: {
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          total_tokens?: number;
+        };
+      };
+      recordAiUsage({
         model: this.model,
-        messages: [{ role: "user", content: prompt }],
-        temperature: 0.4,
-        ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`OpenAI-compatible API error (${res.status}): ${await res.text()}`);
+        promptTokens: data.usage?.prompt_tokens,
+        outputTokens: data.usage?.completion_tokens,
+        totalTokens: data.usage?.total_tokens,
+      });
+      return data.choices?.[0]?.message?.content?.trim() || "";
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onExternalAbort);
     }
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    return data.choices?.[0]?.message?.content?.trim() || "";
   }
 
   async evaluateAudio(_input: EvaluateAudioInput): Promise<TrackEvaluation> {
@@ -58,10 +90,39 @@ export class OpenAICompatProvider implements AIProvider {
     );
   }
 
+  async buildPlaylistDna(input: BuildPlaylistDnaInput): Promise<string> {
+    if (input.referenceAudios.length > 0) {
+      throw new Error(
+        "Audio-based playlist DNA requires Gemini API. Remove audio links to generate from text description instead."
+      );
+    }
+    const langText = input.language === "en" ? "English" : "Vietnamese";
+    const trackLines = (input.existingTracks || [])
+      .slice(0, 12)
+      .map((t) => `- ${t.title} (${t.channel})`)
+      .join("\n");
+    return this.complete(
+      `Create or refine a concise Markdown Playlist DNA (${langText}) for "${input.playlistName}".\nDescription: ${input.playlistDescription || ""}\nInstruction: ${input.userPrompt || ""}\nExisting DNA:\n${clipText(input.existingProfile || "", 2000)}\nTracks:\n${trackLines}`,
+      false,
+      input.signal
+    );
+  }
+
+  async syncPlaylistToCoreDna(input: SyncPlaylistToCoreInput): Promise<SyncPlaylistToCoreResult> {
+    const langText = input.language === "en" ? "English" : "Vietnamese";
+    const raw = await this.complete(
+      `Merge sub-taste from playlist "${input.playlistName}" into Core DNA concisely. Reply JSON {"updatedCoreDna": string, "summary": string} in ${langText}.\nPlaylist DNA:\n${clipText(input.playlistDna, 1800)}\nCore DNA:\n${clipText(input.coreDna, 3500)}`,
+      true,
+      input.signal
+    );
+    return JSON.parse(raw) as SyncPlaylistToCoreResult;
+  }
+
   async generateSearchQueries(input: SearchQueriesInput): Promise<string[]> {
     const raw = await this.complete(
-      `Generate 5 YouTube search queries matching this DNA and Vibe. Return JSON {"queries":[...]}.\nDNA:\n${input.coreDna}\nVibe:\n${input.vibeContent}\nExtra:${input.userPrompt || ""}`,
-      true
+      `Generate 5 YouTube search queries matching this DNA and Vibe. Return JSON {"queries":[...]}.\nDNA:\n${clipText(input.coreDna, 3500)}\nVibe:\n${clipText(input.vibeContent, 1500)}\nExtra:${input.userPrompt || ""}`,
+      true,
+      input.signal
     );
     const parsed = JSON.parse(raw) as { queries?: string[] };
     return Array.isArray(parsed.queries) ? parsed.queries.slice(0, 5) : [];
@@ -69,20 +130,22 @@ export class OpenAICompatProvider implements AIProvider {
 
   async evolveDnaFromRating(input: EvolveDnaInput): Promise<EvolveDnaResult> {
     const raw = await this.complete(
-      `Update core-dna.md if needed based on user rating ${input.userScore}/10 (note: ${input.userNote || ""}) for "${input.track.title}". Return JSON {"shouldUpdate": boolean, "learnedInsight": string, "updatedCoreDna": string}.\nCurrent:\n${input.coreDna}`,
-      true
+      `Update core-dna.md if needed based on user rating ${input.userScore}/10 (note: ${input.userNote || ""}) for "${input.track.title}". Return JSON {"shouldUpdate": boolean, "learnedInsight": string, "updatedCoreDna": string}.\nCurrent:\n${clipText(input.coreDna, 3500)}`,
+      true,
+      input.signal
     );
     return JSON.parse(raw) as EvolveDnaResult;
   }
 
   async chat(input: ChatInput): Promise<ChatResult> {
     const msgs = input.messages
-      .slice(-10)
+      .slice(-8)
       .map((m) => `${m.role}: ${m.content}`)
       .join("\n");
     const raw = await this.complete(
-      `You are a music taste coach. Reply in ${input.language === "en" ? "English" : "Vietnamese"}. Return JSON {"reply": string, "suggestedDnaUpdate": string}.\nDNA:\n${input.coreDna}\nChat:\n${msgs}`,
-      true
+      `You are a music taste coach. Reply in ${input.language === "en" ? "English" : "Vietnamese"}. Return JSON {"reply": string, "suggestedDnaUpdate": string}.\nDNA:\n${clipText(input.coreDna, 3500)}\nChat:\n${msgs}`,
+      true,
+      input.signal
     );
     return JSON.parse(raw) as ChatResult;
   }
