@@ -9,13 +9,14 @@
     "dev": "concurrently -k -n api,web \"tsx watch server/index.ts\" \"vite\"",
     "build": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
-    "build:electron": "tsc -p tsconfig.electron.json && mv dist-electron/main.js dist-electron/main.cjs && cp electron/preload.cjs dist-electron/preload.cjs",
+    "build:electron": "tsc -p tsconfig.electron.json && node -e \"const fs=require('fs');fs.renameSync('dist-electron/main.js','dist-electron/main.cjs');fs.copyFileSync('electron/preload.cjs','dist-electron/preload.cjs')\"",
     "build:all": "npm run build && npm run build:server && npm run build:electron",
     "start": "tsx server/index.ts",
     "desktop": "npm run build:all && electron .",
     "package:mac": "npm run build:all && electron-builder --mac dir",
     "package:dmg": "npm run build:all && electron-builder --mac dmg",
     "package:win": "npm run build:all && electron-builder --win nsis",
+    "package:linux": "npm run build:all && electron-builder --linux AppImage",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -65,6 +66,12 @@
       "target": [
         "nsis"
       ]
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Audio"
     }
   }
 }

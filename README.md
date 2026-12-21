@@ -4,42 +4,44 @@
 
 ---
 
-## Cách tải và mở ứng dụng (dành cho mọi người, không cần biết lập trình)
+## Tải về & Mở ứng dụng (dành cho người dùng phổ thông)
 
-### Nếu bạn dùng máy Mac (chip M1 / M2 / M3 / M4)
-1. Bấm vào mục **[Releases](https://github.com/Iris6002/FavSongsEngine/releases)** ở cột bên phải → tải file **`FavSongsEngine-0.2.0-beta.1-mac-arm64.zip`**.
-2. Nhấp đúp vào file vừa tải để giải nén ra biểu tượng **`FavSongsEngine`**.
-3. Cài thêm bộ hỗ trợ nghe nhạc từ YouTube (chỉ cần làm **1 lần duy nhất**):
-   - Nhấn tổ hợp phím **`Cmd + Space`** → gõ **`Terminal`** → nhấn **Enter**.
-   - Dán dòng dưới đây vào cửa sổ Terminal rồi nhấn **Enter**, đợi chạy xong:
+> **Cách nhanh nhất (khuyên dùng):** Vào trang **[Tải bản mới nhất (Releases)](https://github.com/Iris6002/FavSongsEngine/releases)** rồi chọn đúng file cho máy của bạn ở mục **Assets**:
+
+### 1. Máy Windows (Windows 10 / 11)
+- **Cách dễ nhất (1 chạm):** Tải file **`.exe`** ở trang [Releases](https://github.com/Iris6002/FavSongsEngine/releases) rồi nhấp đúp cài đặt như phần mềm bình thường.
+  - *Nếu Windows hiện cảnh báo "Windows protected your PC":* bấm **More info** → bấm **Run anyway**.
+- **Hoặc chạy từ bản ZIP:** Tải ZIP → giải nén → nhấp đúp file **`start`** (`start.bat`). Cửa sổ sẽ tự cài phần hỗ trợ (nếu thiếu) và tự mở ứng dụng.
+
+### 2. Máy Mac (macOS — chip M1 / M2 / M3 / M4)
+1. Tải file **`.dmg`** (hoặc **`.zip`**) ở trang [Releases](https://github.com/Iris6002/FavSongsEngine/releases) → kéo **`FavSongsEngine`** vào thư mục **Applications**.
+2. Cài thêm bộ hỗ trợ tải âm thanh YouTube (chỉ làm **1 lần duy nhất**):
+   - Nhấn **`Cmd + Space`** → gõ **`Terminal`** → nhấn **Enter**.
+   - Dán dòng sau vào rồi nhấn **Enter**, đợi chạy xong:
      ```bash
      brew install yt-dlp ffmpeg
      ```
-4. Mở ứng dụng **`FavSongsEngine`**.
-   - *Nếu máy Mac hiện thông báo không mở được vì ứng dụng tải từ internet:* bấm **chuột phải** vào `FavSongsEngine` → chọn **Open (Mở)** → bấm **Open** một lần nữa là được.
+3. Mở **`FavSongsEngine`** *(nếu Mac báo không mở được vì tải từ mạng: bấm **chuột phải** vào app → chọn **Open** → bấm **Open** lần nữa)*.
+
+### 3. Máy Linux (Ubuntu / Debian / Fedora / Arch)
+1. Tải file **`.AppImage`** ở trang [Releases](https://github.com/Iris6002/FavSongsEngine/releases).
+2. Bấm chuột phải vào file → **Properties → Permissions → Allow executing file as program** (hoặc chạy `chmod +x FavSongsEngine*.AppImage`), rồi nhấp đúp để mở.
+3. Cài bộ hỗ trợ âm thanh (1 lần):
+   ```bash
+   sudo apt install -y yt-dlp ffmpeg
+   ```
 
 ---
 
-### Nếu bạn dùng máy Windows (Windows 10 / 11)
-1. Bấm nút màu xanh **`<> Code`** ở góc trên trang này → chọn **`Download ZIP`**.
-2. Bấm chuột phải vào file ZIP vừa tải → chọn **`Extract All...` (Giải nén tất cả)** để mở ra thành một thư mục.
-3. Mở thư mục vừa giải nén đó ra, tìm file tên **`start.bat`** (hoặc chỉ hiện chữ **`start`**) rồi **nhấp đúp chuột** để mở.
-   - Ở lần đầu tiên, màn hình đen sẽ tự động tải các phần hỗ trợ cần thiết (mất khoảng 1–2 phút).
-   - *Nếu màn hình báo đã cài xong Node.js và nhắc mở lại, bạn chỉ cần đóng cửa sổ đó rồi nhấp đúp lại vào **`start.bat`** là ứng dụng sẽ tự mở lên.*
-
----
-
-## Cách bắt đầu sử dụng (làm 1 lần đầu tiên)
+## Thiết lập lần đầu (chỉ mất 1 phút)
 
 1. **Lấy chìa khoá AI miễn phí (Gemini API Key):**
-   - Vào trang [Google AI Studio](https://aistudio.google.com/apikey) và đăng nhập bằng Gmail của bạn.
-   - Bấm nút **Create API key** → bấm **Copy** để sao chép đoạn mã.
+   - Vào [Google AI Studio](https://aistudio.google.com/apikey) → đăng nhập Gmail → bấm **Create API key** → bấm **Copy**.
 2. **Dán vào ứng dụng:**
-   - Mở **FavSongsEngine** → chọn mục **Cài đặt** ở cột bên trái.
-   - Dán đoạn mã vừa copy vào ô **Gemini API Key** → bấm **Lưu cài đặt**.
-   - Khi chấm tròn góc dưới bên trái hiện màu xanh **Sẵn sàng**, bạn bấm **Thiết lập gu** (dán vài link YouTube bài bạn thích) rồi bấm dấu **`+`** ở mục **Playlist** để bắt đầu tìm nhạc!
+   - Mở **FavSongsEngine** → chọn **Cài đặt** ở cột bên trái → dán mã vào ô **Gemini API Key** → bấm **Lưu cài đặt**.
+   - Khi chấm tròn góc dưới bên trái hiện màu xanh **Sẵn sàng**, bấm **Thiết lập gu** (dán vài link YouTube bài bạn thích) rồi bấm dấu **`+`** ở mục **Playlist** để bắt đầu!
 
 ---
 
 ## Riêng tư & Bảo mật
-Mọi API Key, hồ sơ gu nhạc và playlist của bạn đều chỉ lưu ngay trên máy tính cá nhân của bạn, không gửi về bất kỳ máy chủ nào khác.
+Toàn bộ API Key, hồ sơ gu nhạc, playlist và lịch sử nghe chỉ lưu cục bộ ngay trên máy tính của bạn — không gửi lên máy chủ trung gian nào.

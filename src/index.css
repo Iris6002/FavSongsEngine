@@ -3,9 +3,9 @@
 @layer base {
   :root {
     color-scheme: light;
-    --bg-app: rgba(247, 246, 242, 0.44);
-    --bg-sidebar: rgba(240, 237, 231, 0.68);
-    --bg-surface: rgba(255, 255, 255, 0.88);
+    --bg-app: rgba(247, 246, 242, 0.6);
+    --bg-sidebar: rgba(240, 237, 231, 0.78);
+    --bg-surface: rgba(255, 255, 255, 0.92);
     --bg-surface-solid: #ffffff;
     --bg-muted: rgba(242, 239, 233, 0.82);
     --bg-hover: rgba(234, 230, 222, 0.9);
@@ -46,9 +46,9 @@
 
   .dark {
     color-scheme: dark;
-    --bg-app: rgba(18, 17, 16, 0.5);
-    --bg-sidebar: rgba(24, 22, 20, 0.76);
-    --bg-surface: rgba(32, 30, 28, 0.9);
+    --bg-app: rgba(18, 17, 16, 0.66);
+    --bg-sidebar: rgba(24, 22, 20, 0.84);
+    --bg-surface: rgba(32, 30, 28, 0.94);
     --bg-surface-solid: #201e1c;
     --bg-muted: rgba(42, 39, 36, 0.84);
     --bg-hover: rgba(52, 48, 44, 0.9);

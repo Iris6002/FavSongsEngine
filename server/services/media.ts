@@ -16,6 +16,19 @@ function ensureToolPath() {
       if (!current.includes(p)) current.unshift(p);
     }
     process.env.PATH = current.join(":");
+  } else if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA || "";
+    const userProfile = process.env.USERPROFILE || "";
+    const extra = [
+      localAppData ? path.join(localAppData, "Microsoft", "WinGet", "Links") : "",
+      userProfile ? path.join(userProfile, "scoop", "shims") : "",
+      "C:\\ProgramData\\chocolatey\\bin",
+    ].filter(Boolean);
+    const current = (process.env.PATH || "").split(";").filter(Boolean);
+    for (const p of extra) {
+      if (!current.includes(p)) current.unshift(p);
+    }
+    process.env.PATH = current.join(";");
   }
 }
 
@@ -39,7 +52,7 @@ export interface DependencyStatus {
 export async function checkDependencies(): Promise<DependencyStatus> {
   const checkOne = async (bin: string, arg: string) => {
     try {
-      const { stdout } = await execFileAsync(bin, [arg], { timeout: 5000 });
+      const { stdout } = await execFileAsync(bin, [arg], { timeout: 5000, windowsHide: true });
       const firstLine = stdout.split("\n")[0]?.trim();
       return { available: true, version: firstLine };
     } catch {
@@ -73,11 +86,12 @@ async function execYtDlpWithCookieFallback(
   options: { timeout: number; maxBuffer?: number }
 ): Promise<{ stdout: string; stderr: string }> {
   const cookieArgs = getYtDlpCookieArgs();
+  const opts = { ...options, windowsHide: true };
   try {
-    return await execFileAsync("yt-dlp", buildArgs(cookieArgs), options);
+    return await execFileAsync("yt-dlp", buildArgs(cookieArgs), opts);
   } catch (err) {
     if (cookieArgs.length > 0 && isCookiePermissionError(err)) {
-      return await execFileAsync("yt-dlp", buildArgs([]), options);
+      return await execFileAsync("yt-dlp", buildArgs([]), opts);
     }
     throw err;
   }

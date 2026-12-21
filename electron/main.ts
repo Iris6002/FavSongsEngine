@@ -202,7 +202,11 @@ app.whenReady().then(async () => {
 
   createMainWindow();
   createWidgetWindow();
-  createTray();
+  try {
+    createTray();
+  } catch {
+    // non-fatal if OS tray icon fails on Windows/Linux
+  }
 
   ipcMain.on("audio:state", (_event, state) => {
     if (widgetWindow && !widgetWindow.isDestroyed()) {

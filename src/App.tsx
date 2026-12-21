@@ -138,12 +138,16 @@ function AppShell() {
   const viewKey = activeTab === "playlist" ? `playlist-${activePlaylistId}` : activeTab;
 
   const isDesktop = Boolean(window.favSongsDesktop?.isDesktop);
+  const isMacDesktop =
+    isDesktop &&
+    typeof navigator !== "undefined" &&
+    navigator.platform.toLowerCase().includes("mac");
 
   return (
     <div className="theme-smooth relative flex h-screen flex-col overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)]">
       <AmbientBackdrop accentHex={activeAccentHex} isPlaying={isPlaying} />
 
-      {isDesktop && (
+      {isMacDesktop && (
         <div
           className="relative z-30 h-8 w-full shrink-0 select-none"
           style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
