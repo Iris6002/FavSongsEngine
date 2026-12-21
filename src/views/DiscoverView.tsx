@@ -206,7 +206,10 @@ export function DiscoverView({
       )}
 
       {playlists.length === 0 ? (
-        <div className="animate-card-enter liquid-surface flex flex-col items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-16 text-center">
+        <div
+          data-tour="discover-hunt"
+          className="animate-card-enter liquid-surface flex flex-col items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-16 text-center"
+        >
           <div className="mb-4 flex items-center gap-2">
             <span className="h-3 w-3 rounded-full bg-[#E05A47]" />
             <span className="h-3 w-3 rounded-full bg-[#D98A2B]" />
@@ -268,7 +271,10 @@ export function DiscoverView({
             })}
           </div>
 
-          <div className="liquid-surface flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 md:flex-row">
+          <div
+            data-tour="discover-hunt"
+            className="liquid-surface flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 md:flex-row"
+          >
             <input
               type="text"
               value={prompt}

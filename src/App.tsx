@@ -525,8 +525,11 @@ function AppShell() {
       <WelcomeGuideModal
         open={guideOpen}
         language={language}
+        theme={theme}
+        activeTab={activeTab}
+        status={status}
+        onNavigateTab={setActiveTab}
         onClose={() => setGuideOpen(false)}
-        onOpenSettings={() => setActiveTab("settings")}
       />
     </div>
   );

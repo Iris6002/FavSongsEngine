@@ -13,8 +13,19 @@ import { pathToFileURL } from "node:url";
 
 let mainWindow: BrowserWindow | null = null;
 let widgetWindow: BrowserWindow | null = null;
+let tourWindow: BrowserWindow | null = null;
 let widgetHideTimer: ReturnType<typeof setTimeout> | null = null;
 let widgetVisible = false;
+let lastTourState: {
+  step: number;
+  language: string;
+  theme: string;
+  dontShowAgain: boolean;
+  placement: "right" | "bottom" | "top" | "left";
+  targetRect: { left: number; top: number; width: number; height: number } | null;
+} | null = null;
+let tourCardSize = { width: 380, height: 370 };
+const TOUR_SHADOW_PAD = 20;
 let tray: Tray | null = null;
 let isQuitting = false;
 let serverPort = 3456;
@@ -69,12 +80,203 @@ function createMainWindow() {
     return { action: "deny" };
   });
 
+  mainWindow.on("move", () => {
+    if (lastTourState && tourWindow && !tourWindow.isDestroyed() && tourWindow.isVisible()) {
+      positionTourWindow();
+    }
+  });
+
+  mainWindow.on("resize", () => {
+    if (lastTourState && tourWindow && !tourWindow.isDestroyed() && tourWindow.isVisible()) {
+      positionTourWindow();
+    }
+  });
+
+  mainWindow.on("hide", () => {
+    if (tourWindow && !tourWindow.isDestroyed()) tourWindow.hide();
+  });
+
+  mainWindow.on("minimize", () => {
+    if (tourWindow && !tourWindow.isDestroyed()) tourWindow.hide();
+  });
+
+  mainWindow.on("show", () => {
+    if (lastTourState && tourWindow && !tourWindow.isDestroyed()) {
+      positionTourWindow();
+      tourWindow.showInactive();
+    }
+  });
+
+  mainWindow.on("restore", () => {
+    if (lastTourState && tourWindow && !tourWindow.isDestroyed()) {
+      positionTourWindow();
+      tourWindow.showInactive();
+    }
+  });
+
   mainWindow.on("close", (e) => {
+    if (tourWindow && !tourWindow.isDestroyed()) tourWindow.hide();
     if (!isQuitting) {
       e.preventDefault();
       mainWindow?.hide();
     }
   });
+}
+
+type TourSide = "right" | "bottom" | "top" | "left";
+
+function tourIntersectArea(
+  a: { x: number; y: number; w: number; h: number },
+  b: { x: number; y: number; w: number; h: number }
+) {
+  const xOverlap = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+  const yOverlap = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  return xOverlap * yOverlap;
+}
+
+function positionTourWindow() {
+  if (!mainWindow || mainWindow.isDestroyed() || !tourWindow || tourWindow.isDestroyed() || !lastTourState) {
+    return;
+  }
+  const contentBounds = mainWindow.getContentBounds();
+  const workArea = screen.getDisplayMatching(contentBounds).workArea;
+  const cardW = tourCardSize.width;
+  const cardH = tourCardSize.height;
+  const gap = 16;
+  const margin = 12;
+
+  const clamp = (x: number, y: number) => {
+    const minX = workArea.x + margin;
+    const maxX = Math.max(minX, workArea.x + workArea.width - cardW - margin);
+    const minY = workArea.y + margin;
+    const maxY = Math.max(minY, workArea.y + workArea.height - cardH - margin);
+    return {
+      x: Math.round(Math.min(Math.max(minX, x), maxX)),
+      y: Math.round(Math.min(Math.max(minY, y), maxY)),
+    };
+  };
+
+  const r = lastTourState.targetRect;
+  const hole = r
+    ? {
+        x: contentBounds.x + r.left - 8,
+        y: contentBounds.y + r.top - 8,
+        w: r.width + 16,
+        h: r.height + 16,
+      }
+    : null;
+
+  let chosenPos: { x: number; y: number };
+  if (!hole) {
+    chosenPos = clamp(
+      contentBounds.x + (contentBounds.width - cardW) / 2,
+      contentBounds.y + (contentBounds.height - cardH) / 2
+    );
+  } else {
+    const sides: TourSide[] = [
+      lastTourState.placement,
+      ...(["right", "left", "bottom", "top"] as TourSide[]).filter(
+        (s) => s !== lastTourState?.placement
+      ),
+    ];
+
+    const coordsFor = (side: TourSide) => {
+      if (side === "right") return { x: hole.x + hole.w + gap, y: hole.y + hole.h / 2 - cardH / 2 };
+      if (side === "left") return { x: hole.x - gap - cardW, y: hole.y + hole.h / 2 - cardH / 2 };
+      if (side === "bottom") return { x: hole.x + hole.w / 2 - cardW / 2, y: hole.y + hole.h + gap };
+      return { x: hole.x + hole.w / 2 - cardW / 2, y: hole.y - gap - cardH };
+    };
+
+    let found: { x: number; y: number } | null = null;
+    for (const side of sides) {
+      const raw = coordsFor(side);
+      const clamped = clamp(raw.x, raw.y);
+      const fitsExactly =
+        raw.x >= workArea.x + margin &&
+        raw.x + cardW <= workArea.x + workArea.width - margin &&
+        raw.y >= workArea.y + margin &&
+        raw.y + cardH <= workArea.y + workArea.height - margin;
+      if (fitsExactly && tourIntersectArea({ x: clamped.x, y: clamped.y, w: cardW, h: cardH }, hole) === 0) {
+        found = clamped;
+        break;
+      }
+    }
+    if (!found) {
+      for (const side of sides) {
+        const clamped = clamp(coordsFor(side).x, coordsFor(side).y);
+        if (tourIntersectArea({ x: clamped.x, y: clamped.y, w: cardW, h: cardH }, hole) === 0) {
+          found = clamped;
+          break;
+        }
+      }
+    }
+    if (!found) {
+      let minOverlap = Infinity;
+      found = clamp(coordsFor(lastTourState.placement).x, coordsFor(lastTourState.placement).y);
+      for (const side of sides) {
+        const clamped = clamp(coordsFor(side).x, coordsFor(side).y);
+        const area = tourIntersectArea({ x: clamped.x, y: clamped.y, w: cardW, h: cardH }, hole);
+        if (area < minOverlap) {
+          minOverlap = area;
+          found = clamped;
+        }
+      }
+    }
+    chosenPos = found;
+  }
+
+  tourWindow.setBounds({
+    x: Math.round(chosenPos.x - TOUR_SHADOW_PAD),
+    y: Math.round(chosenPos.y - TOUR_SHADOW_PAD),
+    width: Math.round(cardW + TOUR_SHADOW_PAD * 2),
+    height: Math.round(cardH + TOUR_SHADOW_PAD * 2),
+  });
+}
+
+function ensureTourWindow() {
+  if (tourWindow && !tourWindow.isDestroyed()) return tourWindow;
+
+  tourWindow = new BrowserWindow({
+    width: tourCardSize.width + TOUR_SHADOW_PAD * 2,
+    height: tourCardSize.height + TOUR_SHADOW_PAD * 2,
+    parent: mainWindow || undefined,
+    transparent: true,
+    frame: false,
+    hasShadow: false,
+    resizable: false,
+    skipTaskbar: true,
+    show: false,
+    backgroundColor: "#00000000",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+
+  tourWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("https://") || url.startsWith("http://")) {
+      void shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+
+  void tourWindow.loadURL(`http://127.0.0.1:${serverPort}/?mode=tour`);
+
+  tourWindow.webContents.on("did-finish-load", () => {
+    if (lastTourState && tourWindow && !tourWindow.isDestroyed()) {
+      tourWindow.webContents.send("tour:state", lastTourState);
+      positionTourWindow();
+      tourWindow.showInactive();
+    }
+  });
+
+  tourWindow.on("closed", () => {
+    tourWindow = null;
+  });
+
+  return tourWindow;
 }
 
 function createWidgetWindow() {
@@ -252,6 +454,42 @@ app.whenReady().then(async () => {
 
   ipcMain.on("system:openUserData", () => {
     if (userDataDirPath) void shell.openPath(userDataDirPath);
+  });
+
+  ipcMain.on("tour:update", (_event, state) => {
+    if (!state) {
+      lastTourState = null;
+      if (tourWindow && !tourWindow.isDestroyed()) {
+        tourWindow.hide();
+      }
+      return;
+    }
+    lastTourState = state;
+    const win = ensureTourWindow();
+    if (!win.webContents.isLoading()) {
+      win.webContents.send("tour:state", state);
+      positionTourWindow();
+      if (!win.isVisible()) {
+        win.showInactive();
+      }
+    }
+  });
+
+  ipcMain.on("tour:resize", (_event, size: { width: number; height: number }) => {
+    if (!size) return;
+    tourCardSize = {
+      width: Math.min(440, Math.max(320, Math.round(size.width))),
+      height: Math.min(680, Math.max(200, Math.round(size.height))),
+    };
+    if (lastTourState && tourWindow && !tourWindow.isDestroyed()) {
+      positionTourWindow();
+    }
+  });
+
+  ipcMain.on("tour:action", (_event, action) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("tour:action", action);
+    }
   });
 });
 

@@ -510,7 +510,7 @@ export function OnboardingView({
           )}
 
           {/* Liked tracks */}
-          <div className="space-y-2.5">
+          <div data-tour="onboarding-liked" className="space-y-2.5">
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-xs font-semibold text-[var(--text-primary)]">

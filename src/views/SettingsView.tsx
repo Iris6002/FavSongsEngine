@@ -150,7 +150,10 @@ export function SettingsView({
         </div>
       </div>
 
-      <div className="liquid-surface space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
+      <div
+        data-tour="settings-api-card"
+        className="liquid-surface space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6"
+      >
         <div>
           <label className="mb-2 block text-xs font-medium text-[var(--text-secondary)]">
             {L.providerLabel}

@@ -175,7 +175,10 @@ export function Sidebar({
         );
       })()}
 
-      <div className="mt-6 flex min-h-0 flex-1 flex-col border-t border-[var(--border-subtle)] pt-4">
+      <div
+        data-tour="sidebar-playlists"
+        className="mt-6 flex min-h-0 flex-1 flex-col border-t border-[var(--border-subtle)] pt-4"
+      >
         <div className="mb-2 flex items-center justify-between px-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             <ScrambleText text={L.playlistsSection} />
@@ -241,7 +244,10 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="mt-auto space-y-2 border-t border-[var(--border-subtle)] pt-3 pb-1">
+      <div
+        data-tour="sidebar-footer"
+        className="mt-auto space-y-2 border-t border-[var(--border-subtle)] pt-3 pb-1"
+      >
         {activeJob && (
           <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 py-2 text-[11px]">
             <div className="min-w-0 flex-1">

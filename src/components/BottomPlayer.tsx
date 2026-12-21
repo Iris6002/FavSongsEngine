@@ -20,7 +20,10 @@ export function BottomPlayer({ language }: { language: Language }) {
   const pct = Math.min(100, Math.max(0, (currentTime / totalDur) * 100));
 
   return (
-    <footer className="liquid-surface relative z-20 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-3">
+    <footer
+      data-tour="bottom-player"
+      className="liquid-surface relative z-20 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-3"
+    >
       <div className="mx-auto flex max-w-6xl items-center gap-6">
         {currentTrack ? (
           <>

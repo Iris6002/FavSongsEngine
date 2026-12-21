@@ -227,7 +227,10 @@ export function EvaluateView({
         </div>
       )}
 
-      <div className="liquid-surface space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+      <div
+        data-tour="evaluate-box"
+        className="liquid-surface space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
+      >
         <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
           <span>
             {language === "vi"

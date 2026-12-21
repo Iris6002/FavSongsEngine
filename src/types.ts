@@ -157,6 +157,21 @@ export interface WidgetCommand {
   };
 }
 
+export interface TourPopoverState {
+  step: number;
+  language: Language;
+  theme: ThemeMode;
+  dontShowAgain: boolean;
+  placement: "right" | "bottom" | "top" | "left";
+  targetRect: { left: number; top: number; width: number; height: number } | null;
+}
+
+export interface TourPopoverAction {
+  type: "next" | "prev" | "jump" | "close" | "toggleDontShow";
+  step?: number;
+  checked?: boolean;
+}
+
 declare global {
   const __APP_VERSION__: string;
   interface Window {
@@ -171,6 +186,11 @@ declare global {
       setWidgetPinMode: (mode: "top" | "desktop") => void;
       openMainWindow: () => void;
       openUserDataFolder: () => void;
+      updateTourPopover?: (state: TourPopoverState | null) => void;
+      onTourState?: (cb: (state: TourPopoverState) => void) => () => void;
+      sendTourAction?: (action: TourPopoverAction) => void;
+      onTourAction?: (cb: (action: TourPopoverAction) => void) => () => void;
+      sendTourCardSize?: (size: { width: number; height: number }) => void;
     };
   }
 }

@@ -23,4 +23,17 @@ contextBridge.exposeInMainWorld("favSongsDesktop", {
   setWidgetPinMode: (mode) => ipcRenderer.send("widget:pin", mode),
   openMainWindow: () => ipcRenderer.send("main:open"),
   openUserDataFolder: () => ipcRenderer.send("system:openUserData"),
+  updateTourPopover: (state) => ipcRenderer.send("tour:update", state),
+  onTourState: (cb) => {
+    const listener = (_event, state) => cb(state);
+    ipcRenderer.on("tour:state", listener);
+    return () => ipcRenderer.removeListener("tour:state", listener);
+  },
+  sendTourAction: (action) => ipcRenderer.send("tour:action", action),
+  onTourAction: (cb) => {
+    const listener = (_event, action) => cb(action);
+    ipcRenderer.on("tour:action", listener);
+    return () => ipcRenderer.removeListener("tour:action", listener);
+  },
+  sendTourCardSize: (size) => ipcRenderer.send("tour:resize", size),
 });

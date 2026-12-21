@@ -456,6 +456,23 @@
   animation: shimmer-sweep 1.8s ease-in-out infinite;
 }
 
+@keyframes tour-ring-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.012);
+  }
+}
+
+.animate-tour-ring {
+  will-change: transform, opacity;
+  animation: tour-ring-pulse 2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-wave-1,
   .animate-wave-2,
@@ -475,7 +492,8 @@
   .animate-shimmer,
   .animate-arrow-bob,
   .animate-arrow-pop-in,
-  .animate-arrow-swirl-out {
+  .animate-arrow-swirl-out,
+  .animate-tour-ring {
     animation: none !important;
   }
 }
