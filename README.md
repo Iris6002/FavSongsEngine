@@ -1,51 +1,49 @@
 # FavSongsEngine
 
-**FavSongsEngine** là ứng dụng web chạy hoàn toàn trên máy cá nhân (local, mã nguồn mở), dùng **API AI cá nhân của bạn** (mặc định **Gemini API**) để **nghe trực tiếp âm thanh thật từ YouTube** — không đoán mò theo tiêu đề hay hashtag — từ đó xây dựng Hồ sơ Gu Âm Nhạc (`user-data/profiles/core-dna.md`), lọc bỏ các bản phối làm tuột mood qua **Cổng Phủ Quyết (Veto Gate)** và tạo playlist sạch xuất sang YouTube để nghe khi đi đường.
+**FavSongsEngine** là ứng dụng chạy hoàn toàn trên máy cá nhân (local, mã nguồn mở), dùng **Gemini API Key cá nhân của bạn** để **nghe trực tiếp âm thanh thật từ YouTube** — không đoán mò theo tiêu đề — từ đó xây dựng Hồ sơ Gu Âm Nhạc, lọc bỏ các bài làm tuột mood và quản lý Playlist theo từng gu riêng.
 
 ## Tính năng chính
-- **Nghe âm thanh thật theo trình tự thời gian:** Tải audio tạm qua `yt-dlp` + `ffmpeg`, AI nghe từ Intro → Verse → Drop 1 → Drop 2/Outro và phân tích kèm timestamp.
-- **Cổng Phủ Quyết (Veto Gate):** Nếu 60–90 giây đầu dính lỗi loại cứng (beat công nghiệp rỗng, vocal gắt chệch mood...), bài bị kéo điểm ngay thay vì lấy đoạn sau bù đoạn trước.
-- **Bộ nhớ Gu lưu thẳng trên máy (`user-data/`):** `core-dna.md` + các chế độ `vibes/*.md` (*Đi đường cuốn*, *Đêm muộn suy nhẹ*, *Explore & Reset Mood*). Càng chấm điểm và chat với AI, hồ sơ càng sắc nét.
-- **Săn nhạc theo đợt 5 bài:** AI tự tìm, nghe kiểm duyệt, loại bài rớt Veto Gate và trả về 5 bài tinh lọc nhất.
-- **Trình phát tích hợp + Xuất YouTube 1 chạm:** Bấm trực tiếp vào timestamp AI nhận xét để tua nghe ngay đoạn đó, lưu vào playlist sạch và mở thành YouTube Playlist chỉ với 1 nút bấm.
-- **Song ngữ Tiếng Việt & English.**
+- **Nghe âm thanh thật theo trình tự thời gian:** Tải audio tạm qua `yt-dlp` + `ffmpeg`, AI nghe từ Intro → Verse → Drop → Outro và phân tích chi tiết kèm timestamp.
+- **Tự động điều phối & dự phòng Model Gemini:** App tự phân công model phù hợp cho từng tác vụ (phân tích âm thanh, tư vấn gu, tìm kiếm) và tự động chuyển model dự phòng nếu server quá tải.
+- **Playlist hợp nhất Hồ sơ gu:** Mỗi Playlist chứa đồng thời quy tắc lọc gu riêng (kèm màu đại diện & chế độ Khám phá) và danh sách bài hát đã lưu.
+- **Trình phát tích hợp + Vinyl Widget:** Bấm trực tiếp vào timestamp AI nhận xét để nghe ngay đoạn đó, xuất Playlist sang YouTube hoặc `.m3u` chỉ với 1 chạm.
+- **Song ngữ Tiếng Việt & English**, hỗ trợ giao diện Sáng / Tối với nền kính trong suốt.
 
-## Cài đặt & Khởi chạy (3 bước)
+---
 
-### 1. Cài công cụ tải & xử lý âm thanh (`yt-dlp` và `ffmpeg`)
-- **macOS (Homebrew):**
-  ```bash
-  brew install yt-dlp ffmpeg
-  ```
-- **Windows (winget):**
-  ```powershell
-  winget install yt-dlp.yt-dlp Gyan.FFmpeg
-  ```
+## Hướng dẫn cài đặt & sử dụng
 
-### 2. Chạy dưới dạng App Desktop độc lập (có Floating Vinyl Widget)
-- **Mở nhanh chế độ Desktop App:**
-  ```bash
-  npm run desktop
-  ```
-- **Đóng gói thành file app độc lập:**
-  - macOS (`release/mac*/FavSongsEngine.app`): `npm run package:mac` (hoặc `npm run package:dmg`)
-  - Windows (`.exe`): `npm run package:win`
+### Cách 1: macOS (Apple Silicon — M1/M2/M3/M4) — Tải bản cài sẵn
+1. Vào mục **[Releases](https://github.com/Iris6002/FavSongsEngine/releases)**, tải file `FavSongsEngine-0.2.0-beta.1-mac-arm64.zip` và giải nén ra `FavSongsEngine.app`.
+2. Cài công cụ tải & xử lý âm thanh (mở **Terminal** và chạy):
+   ```bash
+   brew install yt-dlp ffmpeg
+   ```
+3. Mở `FavSongsEngine.app` *(nếu macOS báo chưa xác minh nhà phát triển: bấm chuột phải vào app → chọn **Open**)*.
+4. Vào **Cài đặt** → dán **Gemini API Key** (lấy miễn phí tại [Google AI Studio](https://aistudio.google.com/apikey)) → bấm **Lưu cài đặt**.
 
-*(Hoặc chạy chế độ web local truyền thống: `./start.sh` → mở `http://localhost:5173`)*
+### Cách 2: Windows (10 / 11)
+*(Bản `.exe` cài 1 chạm cho Windows sẽ được bổ sung ở bản Beta tiếp theo — hiện bạn chạy nhanh trong 3 bước sau):*
+1. Cài **Node.js**, **yt-dlp** và **ffmpeg** (mở **PowerShell** hoặc **Command Prompt** và chạy):
+   ```powershell
+   winget install OpenJS.NodeJS.LTS yt-dlp.yt-dlp Gyan.FFmpeg
+   ```
+   *(Sau khi cài xong, đóng và mở lại PowerShell để nhận lệnh mới.)*
+2. Tải mã nguồn về máy (bấm nút xanh **Code → Download ZIP** ở góc trên trang này rồi giải nén, hoặc chạy `git clone https://github.com/Iris6002/FavSongsEngine.git`).
+3. Mở thư mục vừa giải nén:
+   - **Chạy chế độ Desktop App (có Vinyl Widget):** mở PowerShell tại thư mục đó và chạy:
+     ```powershell
+     npm install
+     npm run desktop
+     ```
+   - **Hoặc chạy nhanh dạng Web local:** nhấp đúp file `start.bat` rồi mở trình duyệt tại `http://localhost:5173`.
+4. Vào **Cài đặt** → dán **Gemini API Key** (lấy miễn phí tại [Google AI Studio](https://aistudio.google.com/apikey)) → bấm **Lưu cài đặt**.
 
-### 3. Gắn Gemini API Key cá nhân
-1. Lấy API Key miễn phí tại [Google AI Studio](https://aistudio.google.com/apikey).
-2. Mở mục **Cài đặt (Settings)** trong app, dán key vào và lưu (key chỉ lưu ở `user-data/config.json` trên máy bạn).
+---
 
-## Cấu trúc thư mục dữ liệu người dùng (`user-data/`)
-```text
-user-data/
-├── config.json              # API key, model & ngôn ngữ
-├── profiles/
-│   └── core-dna.md          # Hồ sơ DNA Gu Âm Nhạc gốc (có thể mở sửa trực tiếp)
-├── vibes/                   # Các chế độ Mood/Vibe & Explore
-├── playlists/               # Playlist sạch đã lưu (.json)
-├── history.json             # Lịch sử các bài đã nghe & chấm điểm
-├── chat-history.json        # Lịch sử chat tinh chỉnh gu
-└── .cache/                  # Cache MP3 tạm (tự dọn giữ tối đa 30 bài gần nhất)
-```
+## Đóng gói tự tạo file cài đặt (cho dev)
+- **macOS:** `npm run package:mac` (hoặc `npm run package:dmg`)
+- **Windows (`.exe`):** chạy `npm run package:win` trên máy Windows
+
+## Quyền riêng tư
+Toàn bộ API Key, hồ sơ gu, playlist và lịch sử nghe đều chỉ lưu cục bộ trên máy của bạn (`user-data/`), không gửi về bất kỳ máy chủ trung gian nào ngoài Google Gemini API khi bạn bấm phân tích.
