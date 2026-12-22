@@ -8,6 +8,43 @@ import { getCacheDir, getConfig } from "./storage.js";
 const execFileAsync = promisify(execFile);
 const MAX_CACHED_FILES = 30;
 
+function discoverWindowsWingetPackageBins(localAppData: string): string[] {
+  if (!localAppData) return [];
+  const packagesDir = path.join(localAppData, "Microsoft", "WinGet", "Packages");
+  const found: string[] = [];
+  try {
+    if (!fs.existsSync(packagesDir)) return [];
+    const entries = fs.readdirSync(packagesDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const lower = entry.name.toLowerCase();
+      if (!lower.includes("yt-dlp") && !lower.includes("ffmpeg")) continue;
+      const pkgDir = path.join(packagesDir, entry.name);
+      found.push(pkgDir);
+      try {
+        const subEntries = fs.readdirSync(pkgDir, { withFileTypes: true });
+        for (const sub of subEntries) {
+          if (!sub.isDirectory()) continue;
+          const subPath = path.join(pkgDir, sub.name);
+          if (sub.name.toLowerCase() === "bin") {
+            found.push(subPath);
+          } else {
+            const nestedBin = path.join(subPath, "bin");
+            if (fs.existsSync(nestedBin)) {
+              found.push(nestedBin);
+            }
+          }
+        }
+      } catch {
+        // ignore unreadable package subdirectories
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return found;
+}
+
 function ensureToolPath() {
   if (process.platform === "darwin" || process.platform === "linux") {
     const extra = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
@@ -21,6 +58,7 @@ function ensureToolPath() {
     const userProfile = process.env.USERPROFILE || "";
     const extra = [
       localAppData ? path.join(localAppData, "Microsoft", "WinGet", "Links") : "",
+      ...discoverWindowsWingetPackageBins(localAppData),
       userProfile ? path.join(userProfile, "scoop", "shims") : "",
       "C:\\ProgramData\\chocolatey\\bin",
     ].filter(Boolean);
@@ -50,14 +88,19 @@ export interface DependencyStatus {
 }
 
 export async function checkDependencies(): Promise<DependencyStatus> {
+  ensureToolPath();
+  const timeout = process.platform === "win32" ? 20000 : 8000;
   const checkOne = async (bin: string, arg: string) => {
-    try {
-      const { stdout } = await execFileAsync(bin, [arg], { timeout: 5000, windowsHide: true });
-      const firstLine = stdout.split("\n")[0]?.trim();
-      return { available: true, version: firstLine };
-    } catch {
-      return { available: false };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { stdout } = await execFileAsync(bin, [arg], { timeout, windowsHide: true });
+        const firstLine = stdout.split("\n")[0]?.trim();
+        return { available: true, version: firstLine };
+      } catch {
+        // Retry once in case of Windows PyInstaller / Defender cold-start timeout
+      }
     }
+    return { available: false };
   };
   const [ytDlp, ffmpeg] = await Promise.all([
     checkOne("yt-dlp", "--version"),
@@ -71,13 +114,26 @@ function getYtDlpCookieArgs(): string[] {
   return browser ? ["--cookies-from-browser", browser] : [];
 }
 
+function extractErrorText(err: unknown): string {
+  if (err instanceof Error) {
+    const stderr = (err as { stderr?: unknown }).stderr;
+    return [err.message, typeof stderr === "string" ? stderr : ""].filter(Boolean).join("\n");
+  }
+  return String(err);
+}
+
 function isCookiePermissionError(err: unknown): boolean {
-  const raw = err instanceof Error ? err.message : String(err);
+  const raw = extractErrorText(err).toLowerCase();
   return (
-    raw.includes("Operation not permitted") ||
-    raw.includes("Cookies.binarycookies") ||
+    raw.includes("operation not permitted") ||
+    raw.includes("cookies.binarycookies") ||
     raw.includes("could not find") ||
-    raw.includes("Failed to decrypt")
+    raw.includes("could not copy") ||
+    raw.includes("cookie database") ||
+    raw.includes("failed to decrypt") ||
+    raw.includes("dpapi") ||
+    raw.includes("winerror 32") ||
+    raw.includes("permissionerror")
   );
 }
 
@@ -101,15 +157,24 @@ async function execYtDlpWithCookieFallback(
 }
 
 function isYtDlpRateLimitError(err: unknown): boolean {
-  const raw = err instanceof Error ? err.message : String(err);
+  const raw = extractErrorText(err);
   return raw.includes("Sign in to confirm you") || raw.includes("HTTP Error 429");
 }
 
 function formatYtDlpError(err: unknown): Error {
-  const raw = err instanceof Error ? err.message : String(err);
+  const raw = extractErrorText(err);
   if (raw.includes("Sign in to confirm you") || raw.includes("HTTP Error 429")) {
+    const winHint =
+      process.platform === "win32"
+        ? " (Trên Windows, nên chọn Firefox hoặc đóng hẳn Chrome/Edge trước khi tải; nếu không cần đăng nhập có thể để 'Không dùng'.)"
+        : "";
     return new Error(
-      "YouTube tạm giới hạn tải tự động (429 / xác minh tài khoản). Vào Cài đặt → Công cụ âm thanh → chọn trình duyệt đã đăng nhập YouTube ở mục YouTube Cookies, sau đó thử lại."
+      `YouTube tạm giới hạn tải tự động (429 / xác minh tài khoản). Vào Cài đặt → Công cụ âm thanh → chọn trình duyệt đã đăng nhập YouTube ở mục YouTube Cookies, sau đó thử lại.${winHint}`
+    );
+  }
+  if (isCookiePermissionError(err)) {
+    return new Error(
+      "Không thể đọc cookies từ trình duyệt đang chọn (trên Windows, Chrome/Edge khóa file cookies khi đang mở). Hãy chuyển YouTube Cookies về 'Không dùng', hoặc dùng Firefox / đóng hẳn trình duyệt rồi thử lại."
     );
   }
   return err instanceof Error ? err : new Error(raw);

@@ -45,6 +45,8 @@ export function SettingsView({
   const [hoverReset, setHoverReset] = useState(false);
   const [hoverClearHistory, setHoverClearHistory] = useState(false);
   const [hoverUsage, setHoverUsage] = useState(false);
+  const [hoverRecheck, setHoverRecheck] = useState(false);
+  const [recheckingTools, setRecheckingTools] = useState(false);
 
   useEffect(() => {
     void (async () => {
@@ -78,6 +80,16 @@ export function SettingsView({
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
     onUpdated();
+  };
+
+  const handleRecheckTools = async () => {
+    if (recheckingTools) return;
+    setRecheckingTools(true);
+    try {
+      await Promise.resolve(onUpdated());
+    } finally {
+      setTimeout(() => setRecheckingTools(false), 400);
+    }
   };
 
   const handleChangeCookiesBrowser = async (browser: CookiesBrowser) => {
@@ -298,9 +310,24 @@ export function SettingsView({
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="liquid-surface rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-          <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-            <ScrambleText text={L.toolsStatusTitle} />
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+              <ScrambleText text={L.toolsStatusTitle} />
+            </h3>
+            <button
+              onClick={() => void handleRecheckTools()}
+              disabled={recheckingTools}
+              onMouseEnter={() => setHoverRecheck(true)}
+              onMouseLeave={() => setHoverRecheck(false)}
+              className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition hover:text-[var(--text-primary)] disabled:opacity-60"
+            >
+              <RefreshSpinIcon
+                hovered={hoverRecheck || recheckingTools}
+                className="h-3 w-3"
+              />
+              <span>{language === "vi" ? "Kiểm tra lại" : "Recheck"}</span>
+            </button>
+          </div>
           <div className="mt-3 space-y-2 text-xs">
             <div className="flex items-center justify-between">
               <span className="text-[var(--text-muted)]">yt-dlp</span>
