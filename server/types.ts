@@ -69,6 +69,125 @@ export interface TrackRecord {
   ratedAt?: string;
 }
 
+export type ConfidenceLevel = "low" | "medium" | "high";
+export type ExplorationAppetite = "safe" | "balanced" | "adventurous";
+
+export interface PriorityWeights {
+  melody: number;
+  beat: number;
+  vocal: number;
+  lyric: number;
+}
+
+export interface CalibrationAnchor {
+  videoId?: string;
+  title: string;
+  channel?: string;
+  reasons: string[];
+  sonicSummary?: string;
+}
+
+export interface OpenTasteQuestion {
+  id: string;
+  dimension: string;
+  question: string;
+  options: string[];
+  multiSelect?: boolean;
+  dismissed?: boolean;
+}
+
+export interface TasteProfilePatch {
+  addLanguagesPreferred?: string[];
+  removeLanguagesPreferred?: string[];
+  addLanguagesOpenTo?: string[];
+  addLanguagesAvoid?: string[];
+  addHardVetos?: string[];
+  removeHardVetos?: string[];
+  addSoftDislikes?: string[];
+  removeSoftDislikes?: string[];
+  addArtists?: string[];
+  removeArtists?: string[];
+  addProducers?: string[];
+  addSubgenres?: string[];
+  addProductionStyles?: string[];
+  addVocalPreferences?: string[];
+  addContexts?: string[];
+  priorityWeights?: PriorityWeights;
+  energyRange?: "low" | "medium" | "medium-high" | "high" | "varied";
+  hookSpeed?: "instant_5_10s" | "moderate_15_25s" | "slow_build_ok";
+  explorationAppetite?: ExplorationAppetite;
+  sonicNotesAdd?: string[];
+}
+
+export interface TasteChangeLogEntry {
+  id: string;
+  at: string;
+  source: "onboarding" | "batch_signals" | "probing_answer" | "chat" | "manual" | "playlist_sync";
+  summary: string;
+  isMajor: boolean;
+  status: "applied" | "pending" | "reverted" | "dismissed";
+  patch: TasteProfilePatch;
+  previousSnapshot?: Partial<CoreTasteProfile>;
+}
+
+export interface CoreTasteProfile {
+  version: 2;
+  languages: { preferred: string[]; openTo: string[]; avoid: string[] };
+  priorityWeights: PriorityWeights;
+  sonicProfile: {
+    energyRange: "low" | "medium" | "medium-high" | "high" | "varied";
+    hookSpeed: "instant_5_10s" | "moderate_15_25s" | "slow_build_ok";
+    productionStyle: string[];
+    vocalPreference: string[];
+    contexts: string[];
+    extraNotes: string[];
+  };
+  explorationAppetite: ExplorationAppetite;
+  hardVetos: string[];
+  softDislikes: string[];
+  seedEntities: { artists: string[]; producers: string[]; subgenres: string[] };
+  calibrationAnchors: { loved: CalibrationAnchor[]; disliked: CalibrationAnchor[] };
+  confidence: {
+    overallScore: number;
+    dimensions: {
+      languages: ConfidenceLevel;
+      priorityWeights: ConfidenceLevel;
+      sonicProfile: ConfidenceLevel;
+      hardVetos: ConfidenceLevel;
+      vocalBoundary: ConfidenceLevel;
+      seedEntities: ConfidenceLevel;
+    };
+    openQuestions: OpenTasteQuestion[];
+  };
+  changeLog: TasteChangeLogEntry[];
+  updatedAt: string;
+}
+
+export interface PlaylistDnaOverride {
+  primaryGenres: string[];
+  moods: string[];
+  languagesOverride?: string[];
+  energyRange?: "low" | "medium" | "medium-high" | "high";
+  mustHave: string[];
+  avoid: string[];
+  seedArtists: string[];
+}
+
+export interface BehaviorSignal {
+  id: string;
+  at: string;
+  kind: "listen_complete" | "early_skip" | "save_playlist" | "quick_feedback" | "rate";
+  videoId: string;
+  title: string;
+  channel: string;
+  predictedScore?: number;
+  userScore?: number;
+  tags?: string[];
+  note?: string;
+  listenRatio?: number;
+  listenedSec?: number;
+}
+
 export interface Playlist {
   id: string;
   name: string;
@@ -76,6 +195,7 @@ export interface Playlist {
   color: PlaylistColor;
   isExplore: boolean;
   profileContent: string;
+  dnaOverride?: PlaylistDnaOverride;
   seedVideoIds?: string[];
   createdAt: string;
   tracks: TrackRecord[];

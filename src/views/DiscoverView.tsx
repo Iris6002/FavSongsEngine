@@ -1,5 +1,5 @@
 import { AlertTriangle, Loader2, ShieldX } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CompassNeedleIcon,
   PlusSpringIcon,
@@ -8,11 +8,20 @@ import {
 } from "../components/AnimatedIcons";
 import { ScrambleText } from "../components/ScrambleText";
 import { ScrollToTracksButton } from "../components/ScrollToTracksButton";
+import { TasteProbeCard } from "../components/TasteProbeCard";
 import { TrackCard } from "../components/TrackCard";
 import { t } from "../i18n";
 import { getPlaylistSwatch } from "../lib/palette";
 import { streamSsePost } from "../lib/sse";
-import type { ActiveJobState, Language, Playlist, SystemStatus, TrackRecord, UsageSnapshot } from "../types";
+import type {
+  ActiveJobState,
+  CoreTasteProfile,
+  Language,
+  Playlist,
+  SystemStatus,
+  TrackRecord,
+  UsageSnapshot,
+} from "../types";
 
 interface DiscoverViewProps {
   language: Language;
@@ -52,7 +61,17 @@ export function DiscoverView({
   const [dropped, setDropped] = useState<Array<{ title: string; score: number; reason: string }>>([]);
   const [error, setError] = useState("");
   const [hoverBtn, setHoverBtn] = useState<"create-top" | "create-empty" | "hunt" | "stop" | null>(null);
+  const [structuredProfile, setStructuredProfile] = useState<CoreTasteProfile | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    fetch("/api/profile")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { structured?: CoreTasteProfile | null } | null) => {
+        if (d?.structured) setStructuredProfile(d.structured);
+      })
+      .catch(() => {});
+  }, [status?.hasCoreDna]);
 
   const toolsOk = Boolean(status?.ytDlp.available && status?.ffmpeg.available);
   const ready = Boolean(toolsOk && status?.apiConfigured);
@@ -195,6 +214,15 @@ export function DiscoverView({
             </button>
           )}
         </div>
+      )}
+
+      {hasCoreDna && structuredProfile && (
+        <TasteProbeCard
+          language={language}
+          profile={structuredProfile}
+          compact
+          onProfileUpdated={setStructuredProfile}
+        />
       )}
 
       {otherJobRunning && hasCoreDna && (

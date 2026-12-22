@@ -44,6 +44,7 @@ export function TrackCard({
   const [score, setScore] = useState<number>(
     track.userScore ?? Math.round(track.evaluation.predictedScore)
   );
+  const [feedbackTags, setFeedbackTags] = useState<string[]>([]);
   const [note, setNote] = useState<string>(track.userNote ?? "");
   const [savingRate, setSavingRate] = useState(false);
   const [rateSavedMsg, setRateSavedMsg] = useState<string | null>(null);
@@ -74,7 +75,12 @@ export function TrackCard({
       const res = await fetch("/api/rate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ videoId: track.videoId, userScore: score, userNote: note }),
+        body: JSON.stringify({
+          videoId: track.videoId,
+          userScore: score,
+          userNote: note,
+          tags: feedbackTags,
+        }),
       });
       const data = (await res.json()) as {
         track: TrackRecord;
@@ -95,6 +101,17 @@ export function TrackCard({
       return;
     }
     await onAddToPlaylist(targetId, track);
+    void fetch("/api/signals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: "save_playlist",
+        videoId: track.videoId,
+        title: track.title,
+        channel: track.channel,
+        predictedScore: track.evaluation?.predictedScore,
+      }),
+    }).catch(() => {});
     setAdded(true);
     setTimeout(() => setAdded(false), 2000);
   };
@@ -355,6 +372,32 @@ export function TrackCard({
           >
             {savingRate ? "..." : <ScrambleText text={L.submitRate} />}
           </button>
+          <div className="flex flex-wrap gap-1 pt-1">
+            {(language === "vi"
+              ? ["Hook cuốn", "Beat sạch", "Đúng vibe", "Beat chói", "Vào chậm", "Sai mood"]
+              : ["Instant hook", "Clean beat", "Great vibe", "Harsh beat", "Slow intro", "Off mood"]
+            ).map((tag) => {
+              const active = feedbackTags.includes(tag);
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() =>
+                    setFeedbackTags((prev) =>
+                      prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]
+                    )
+                  }
+                  className={`rounded-full border px-2 py-0.5 text-[10px] transition ${
+                    active
+                      ? "border-[var(--accent)] bg-[var(--accent)]/15 font-medium text-[var(--accent)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {tag}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="flex items-center gap-2">

@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   FileText,
@@ -13,6 +14,8 @@ import {
   BrandWaveIcon,
   PlusSpringIcon,
   ProfileDocIcon,
+  SearchLensIcon,
+  SlidersTuneIcon,
   SparkleTwinkleIcon,
   StopSquareIcon,
 } from "../components/AnimatedIcons";
@@ -20,14 +23,89 @@ import { ScrambleText } from "../components/ScrambleText";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { t } from "../i18n";
 import { streamSsePost } from "../lib/sse";
-import type { ActiveJobState, Language, SystemStatus, UsageSnapshot } from "../types";
+import type {
+  ActiveJobState,
+  CoreTasteProfile,
+  ExplorationAppetite,
+  Language,
+  PriorityWeights,
+  SystemStatus,
+  UsageSnapshot,
+} from "../types";
 
 interface OnboardingTrackRow {
   id: string;
   url: string;
+  titlePreview?: string;
   tags: string[];
   note: string;
 }
+
+interface SearchCandidate {
+  videoId: string;
+  url: string;
+  title: string;
+  channel: string;
+  durationText: string;
+  thumbnail: string;
+}
+
+const LANGUAGE_OPTIONS = [
+  { id: "V-Pop", vi: "Nhạc Việt (V-Pop)", en: "Vietnamese (V-Pop)" },
+  { id: "US-UK", vi: "Âu Mỹ (US-UK)", en: "English (US-UK)" },
+  { id: "K-Pop", vi: "K-Pop", en: "K-Pop" },
+  { id: "J-Pop", vi: "J-Pop / Anime", en: "J-Pop / Anime" },
+  { id: "C-Pop", vi: "C-Pop / Hoa Ngữ", en: "C-Pop" },
+  { id: "Instrumental", vi: "Không lời / Lo-fi", en: "Instrumental / Lo-fi" },
+];
+
+const CONTEXT_OPTIONS = [
+  { id: "commute", vi: "Đi đường / Lái xe", en: "Commute / Driving" },
+  { id: "focus", vi: "Làm việc / Tập trung", en: "Work / Focus" },
+  { id: "chill", vi: "Chill tối / Thư giãn", en: "Late-night Chill" },
+  { id: "workout", vi: "Tập luyện / Năng lượng", en: "Workout / Hype" },
+  { id: "emotional", vi: "Sâu lắng / Tâm trạng", en: "Emotional / Deep" },
+];
+
+const VOCAL_OPTIONS = [
+  { id: "smooth_vocal", vi: "Giọng êm / Dễ nghe", en: "Smooth / Easy vocal" },
+  { id: "melodic_rap", vi: "Chấp nhận Melodic Rap", en: "Open to Melodic Rap" },
+  { id: "no_rap", vi: "Hát thuần (không rap)", en: "Pure singing (no rap)" },
+  { id: "clean_mix", vi: "Mix sạch / Ít hiệu ứng", en: "Clean mix / Minimal FX" },
+  { id: "instrumental_ok", vi: "Thích cả nhạc không lời", en: "Enjoy instrumental" },
+];
+
+const PRIORITY_PRESETS: Array<{
+  id: string;
+  vi: string;
+  en: string;
+  weights: PriorityWeights;
+}> = [
+  {
+    id: "melody_first",
+    vi: "Giai điệu là vua",
+    en: "Melody First",
+    weights: { melody: 45, beat: 25, vocal: 20, lyric: 10 },
+  },
+  {
+    id: "beat_drop",
+    vi: "Beat & Drop cuốn",
+    en: "Beat & Drop Driven",
+    weights: { melody: 25, beat: 45, vocal: 20, lyric: 10 },
+  },
+  {
+    id: "vocal_lyric",
+    vi: "Giọng hát & Ca từ",
+    en: "Vocal & Lyric",
+    weights: { melody: 25, beat: 15, vocal: 35, lyric: 25 },
+  },
+  {
+    id: "balanced",
+    vi: "Cân bằng hài hòa",
+    en: "Balanced Mix",
+    weights: { melody: 30, beat: 30, vocal: 25, lyric: 15 },
+  },
+];
 
 const LIKED_CHIPS: Array<{ id: string; vi: string; en: string }> = [
   { id: "melody", vi: "Giai điệu cuốn", en: "Catchy melody" },
@@ -54,6 +132,13 @@ const GLOBAL_VETO_CHIPS: Array<{ id: string; vi: string; en: string }> = [
   { id: "autotune", vi: "Quá nhiều Auto-tune giả", en: "Heavy artificial Auto-tune" },
   { id: "too_sad", vi: "Quá buồn / lê thê", en: "Too slow / overly sad" },
   { id: "too_harsh", vi: "Âm thanh chói tai / gắt", en: "Harsh / fatiguing mix" },
+];
+
+const SOFT_DISLIKE_CHIPS: Array<{ id: string; vi: string; en: string }> = [
+  { id: "long_intro_20", vi: "Intro hơi dài (>20s)", en: "Slightly long intro (>20s)" },
+  { id: "repetitive_hook", vi: "Điệp khúc lặp hơi nhiều", en: "Slightly repetitive hook" },
+  { id: "live_crowd", vi: "Bản live có tiếng ồn khán giả", en: "Live audio with crowd noise" },
+  { id: "heavy_bass", vi: "Bass hơi nặng tai", en: "Slightly heavy sub-bass" },
 ];
 
 let rowSeq = 1;
@@ -86,22 +171,53 @@ export function OnboardingView({
 }: OnboardingViewProps) {
   const L = t(language);
   const [mode, setMode] = useState<"links" | "import">("links");
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
   const [stage, setStage] = useState<"form" | "sucking" | "vortex" | "reveal">("form");
   const [revealedDna, setRevealedDna] = useState("");
+
+  // Step 1: Core Axes
+  const [preferredLanguages, setPreferredLanguages] = useState<string[]>(["V-Pop", "US-UK"]);
+  const [priorityWeights, setPriorityWeights] = useState<PriorityWeights>({
+    melody: 35,
+    beat: 30,
+    vocal: 25,
+    lyric: 10,
+  });
+  const [contexts, setContexts] = useState<string[]>([]);
+  const [energyRange, setEnergyRange] = useState<"low" | "medium" | "medium-high" | "high" | "varied">("medium-high");
+  const [hookSpeed, setHookSpeed] = useState<"instant_5_10s" | "moderate_15_25s" | "slow_build_ok">("instant_5_10s");
+  const [vocalPrefs, setVocalPrefs] = useState<string[]>([]);
+  const [explorationAppetite, setExplorationAppetite] = useState<ExplorationAppetite>("balanced");
+
+  // Step 2: Hard Vetos & Soft Dislikes
+  const [globalVetos, setGlobalVetos] = useState<string[]>([]);
+  const [customVetoInput, setCustomVetoInput] = useState("");
+  const [softDislikes, setSoftDislikes] = useState<string[]>([]);
+
+  // Step 3: Seed Artists & Reference Tracks
+  const [seedArtists, setSeedArtists] = useState<string[]>([]);
+  const [artistInput, setArtistInput] = useState("");
   const [likedRows, setLikedRows] = useState<OnboardingTrackRow[]>([makeRow(), makeRow()]);
   const [dislikedRows, setDislikedRows] = useState<OnboardingTrackRow[]>([makeRow()]);
-  const [globalVetos, setGlobalVetos] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
+
+  // Quick YouTube search state per row
+  const [searchingRowId, setSearchingRowId] = useState<string | null>(null);
+  const [searchResultsByRow, setSearchResultsByRow] = useState<Record<string, SearchCandidate[]>>({});
+  const [openSearchRowId, setOpenSearchRowId] = useState<string | null>(null);
+
   const [markdown, setMarkdown] = useState("");
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [error, setError] = useState("");
   const [showEmptyContextNudge, setShowEmptyContextNudge] = useState(false);
+
   const [hoverBuild, setHoverBuild] = useState(false);
   const [hoverStop, setHoverStop] = useState(false);
   const [hoverAddLiked, setHoverAddLiked] = useState(false);
   const [hoverAddDisliked, setHoverAddDisliked] = useState(false);
   const [hoverEditProfile, setHoverEditProfile] = useState(false);
+  const [hoverSearchRow, setHoverSearchRow] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const toolsOk = Boolean(status?.ytDlp.available && status?.ffmpeg.available);
@@ -112,10 +228,23 @@ export function OnboardingView({
   const validDislikedRows = dislikedRows.filter((r) => r.url.trim().length > 0);
 
   const hasAnyUserContext =
+    preferredLanguages.length > 0 ||
+    contexts.length > 0 ||
+    vocalPrefs.length > 0 ||
     validLikedRows.some((r) => r.tags.length > 0 || r.note.trim().length > 0) ||
     validDislikedRows.some((r) => r.tags.length > 0 || r.note.trim().length > 0) ||
     globalVetos.length > 0 ||
     notes.trim().length > 0;
+
+  const toggleChip = (
+    setter: React.Dispatch<React.SetStateAction<string[]>>,
+    value: string
+  ) => {
+    setter((prev) =>
+      prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value]
+    );
+    setShowEmptyContextNudge(false);
+  };
 
   const updateRow = (
     setter: React.Dispatch<React.SetStateAction<OnboardingTrackRow[]>>,
@@ -173,11 +302,51 @@ export function OnboardingView({
     setter(next.slice(0, maxRows));
   };
 
-  const toggleGlobalVeto = (label: string) => {
-    setGlobalVetos((prev) =>
-      prev.includes(label) ? prev.filter((item) => item !== label) : [...prev, label]
-    );
-    setShowEmptyContextNudge(false);
+  const handleQuickSearch = async (row: OnboardingTrackRow) => {
+    const query = row.url.trim();
+    if (!query || query.startsWith("http://") || query.startsWith("https://")) return;
+    setSearchingRowId(row.id);
+    setError("");
+    try {
+      const res = await fetch(`/api/media/search?q=${encodeURIComponent(query)}`);
+      const data = (await res.json()) as { results?: SearchCandidate[]; error?: string };
+      if (!res.ok) throw new Error(data.error || "Search failed");
+      setSearchResultsByRow((prev) => ({ ...prev, [row.id]: data.results || [] }));
+      setOpenSearchRowId(row.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Search failed");
+    } finally {
+      setSearchingRowId(null);
+    }
+  };
+
+  const addCustomVeto = () => {
+    const v = customVetoInput.trim();
+    if (!v) return;
+    if (!globalVetos.includes(v)) {
+      setGlobalVetos((prev) => [...prev, v]);
+    }
+    setCustomVetoInput("");
+  };
+
+  const addSeedArtist = () => {
+    const parts = artistInput
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+    setSeedArtists((prev) => {
+      const set = new Set(prev.map((x) => x.toLowerCase()));
+      const next = [...prev];
+      for (const p of parts) {
+        if (!set.has(p.toLowerCase())) {
+          set.add(p.toLowerCase());
+          next.push(p);
+        }
+      }
+      return next;
+    });
+    setArtistInput("");
   };
 
   const handleStop = () => {
@@ -190,11 +359,24 @@ export function OnboardingView({
     if (!ready || otherJobRunning) return;
     setError("");
 
+    const looksLikeUrl = (u: string) =>
+      u.includes("youtube.com") || u.includes("youtu.be") || /^[a-zA-Z0-9_-]{11}$/.test(u.trim());
+
+    const invalidRow = [...validLikedRows, ...validDislikedRows].find((r) => !looksLikeUrl(r.url));
+    if (invalidRow) {
+      setError(
+        language === "vi"
+          ? `Ô "${invalidRow.url}" chưa phải link YouTube — hãy bấm nút Tìm bên cạnh để chọn bài hát!`
+          : `"${invalidRow.url}" is not a YouTube link yet — click Search next to it to pick a track!`
+      );
+      return;
+    }
+
     if (validLikedRows.length === 0) {
       setError(
         language === "vi"
-          ? "Vui lòng dán ít nhất 1 link YouTube bài bạn thích."
-          : "Please paste at least 1 liked YouTube URL."
+          ? "Vui lòng chọn ít nhất 1 bài hát bạn thích để AI nghe và phân tích."
+          : "Please pick at least 1 liked track so AI can listen and analyze."
       );
       return;
     }
@@ -204,6 +386,31 @@ export function OnboardingView({
       return;
     }
     setShowEmptyContextNudge(false);
+
+    const structuredInput: Partial<CoreTasteProfile> = {
+      languages: {
+        preferred: preferredLanguages,
+        openTo: [],
+        avoid: [],
+      },
+      priorityWeights,
+      sonicProfile: {
+        energyRange,
+        hookSpeed,
+        productionStyle: [],
+        vocalPreference: vocalPrefs,
+        contexts,
+        extraNotes: [],
+      },
+      explorationAppetite,
+      hardVetos: globalVetos,
+      softDislikes,
+      seedEntities: {
+        artists: seedArtists,
+        producers: [],
+        subgenres: [],
+      },
+    };
 
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -244,6 +451,7 @@ export function OnboardingView({
           })),
           globalVetos,
           notes,
+          structuredInput,
         },
         (event, data) => {
           if (event === "status") {
@@ -302,6 +510,168 @@ export function OnboardingView({
     } finally {
       setLoading(false);
     }
+  };
+
+  const renderTrackRow = (
+    row: OnboardingTrackRow,
+    idx: number,
+    kind: "liked" | "disliked",
+    setter: React.Dispatch<React.SetStateAction<OnboardingTrackRow[]>>,
+    chips: Array<{ id: string; vi: string; en: string }>,
+    minRows: number
+  ) => {
+    const isLiked = kind === "liked";
+    const isUrl =
+      row.url.trim().startsWith("http://") || row.url.trim().startsWith("https://");
+    const candidates = searchResultsByRow[row.id] || [];
+    const showDropdown = openSearchRowId === row.id && candidates.length > 0;
+
+    return (
+      <div
+        key={row.id}
+        className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 p-3"
+      >
+        <div className="relative flex items-center gap-2">
+          <span
+            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
+              isLiked
+                ? "bg-[#4E8B6E]/15 text-[#3B7358] dark:text-[#6EB593]"
+                : "bg-[#E05A47]/15 text-[#C44432] dark:text-[#F07D6C]"
+            }`}
+          >
+            {idx + 1}
+          </span>
+          <input
+            type="text"
+            value={row.url}
+            onChange={(e) => {
+              updateRow(setter, row.id, { url: e.target.value, titlePreview: undefined });
+              if (openSearchRowId === row.id) setOpenSearchRowId(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !isUrl && row.url.trim()) {
+                e.preventDefault();
+                void handleQuickSearch(row);
+              }
+            }}
+            onPaste={(e) => handleMultiPaste(e, isLiked ? likedRows : dislikedRows, setter, row.id, isLiked ? 5 : 3)}
+            placeholder={L.searchSongPlaceholder}
+            className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+          />
+          {!isUrl && row.url.trim().length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleQuickSearch(row)}
+              disabled={searchingRowId === row.id}
+              onMouseEnter={() => setHoverSearchRow(row.id)}
+              onMouseLeave={() => setHoverSearchRow(null)}
+              className="btn-tactile inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 disabled:opacity-50"
+            >
+              {searchingRowId === row.id ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <SearchLensIcon hovered={hoverSearchRow === row.id} className="h-3.5 w-3.5" />
+              )}
+              {L.searchBtn}
+            </button>
+          )}
+          {(isLiked ? likedRows : dislikedRows).length > minRows && (
+            <button
+              type="button"
+              onClick={() => setter((prev) => prev.filter((r) => r.id !== row.id))}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          {showDropdown && (
+            <div className="absolute top-full right-0 left-7 z-20 mt-1.5 max-h-60 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1.5 shadow-xl">
+              <div className="flex items-center justify-between px-2 py-1 text-[10px] font-medium text-[var(--text-muted)]">
+                <span>{language === "vi" ? "Chọn đúng bài hát:" : "Pick matching track:"}</span>
+                <button
+                  type="button"
+                  onClick={() => setOpenSearchRowId(null)}
+                  className="hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+              {candidates.map((c) => (
+                <button
+                  key={c.videoId}
+                  type="button"
+                  onClick={() => {
+                    updateRow(setter, row.id, { url: c.url, titlePreview: `${c.title} — ${c.channel}` });
+                    setOpenSearchRowId(null);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left transition hover:bg-[var(--bg-hover)]"
+                >
+                  <img
+                    src={c.thumbnail}
+                    alt={c.title}
+                    className="h-9 w-12 shrink-0 rounded object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-medium text-[var(--text-primary)]">{c.title}</div>
+                    <div className="truncate text-[11px] text-[var(--text-muted)]">
+                      {c.channel} • {c.durationText}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {row.titlePreview && (
+          <div className="pl-7 text-[11px] font-medium text-[#3B7358] dark:text-[#6EB593]">
+            ✓ {row.titlePreview}
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-1.5 pl-7">
+          {chips.map((chip) => {
+            const label = language === "vi" ? chip.vi : chip.en;
+            const selected = row.tags.includes(label);
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => toggleRowTag(setter, row.id, label)}
+                className={`btn-tactile rounded-full border px-2.5 py-0.5 text-[11px] transition ${
+                  selected
+                    ? isLiked
+                      ? "border-[#4E8B6E] bg-[#4E8B6E]/15 font-medium text-[#3B7358] dark:text-[#6EB593]"
+                      : "border-[#E05A47] bg-[#E05A47]/15 font-medium text-[#C44432] dark:text-[#F07D6C]"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="pl-7">
+          <input
+            type="text"
+            value={row.note}
+            onChange={(e) => updateRow(setter, row.id, { note: e.target.value })}
+            placeholder={
+              isLiked
+                ? language === "vi"
+                  ? "Ghi chú thêm: đoạn nào làm bạn thích? (tùy chọn)"
+                  : "Extra note: what stood out? (optional)"
+                : language === "vi"
+                ? "Đoạn nào làm bạn thấy khó chịu? (tùy chọn)"
+                : "What part turned you off? (optional)"
+            }
+            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+          />
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -472,6 +842,7 @@ export function OnboardingView({
       ) : mode === "links" ? (
         <div
           key="ob-links"
+          data-tour="onboarding-liked"
           className={`liquid-surface space-y-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 ${
             stage === "sucking" ? "animate-vortex-suck-in pointer-events-none" : "animate-view-enter"
           }`}
@@ -509,314 +880,567 @@ export function OnboardingView({
             </div>
           )}
 
-          {/* Liked tracks */}
-          <div data-tour="onboarding-liked" className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-xs font-semibold text-[var(--text-primary)]">
-                  <ScrambleText text={L.likedLinksLabel} />
-                </div>
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  {language === "vi"
-                    ? "Dán link rồi chọn nhanh 1–2 lý do bạn thích (hoặc dán nhiều link cùng lúc để tự tách dòng)"
-                    : "Paste a link and tap 1–2 quick reasons why you love it (multi-line paste splits automatically)"}
-                </div>
-              </div>
-              <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                {validLikedRows.length}/5
-              </span>
-            </div>
-
-            <div className="space-y-2.5">
-              {likedRows.map((row, idx) => (
-                <div
-                  key={row.id}
-                  className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/70 p-3"
+          {/* Wizard Step Indicator */}
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { step: 1, label: L.wizardStep1 },
+                { step: 2, label: L.wizardStep2 },
+                { step: 3, label: L.wizardStep3 },
+              ] as const
+            ).map((item) => {
+              const active = wizardStep === item.step;
+              const passed = wizardStep > item.step;
+              return (
+                <button
+                  key={item.step}
+                  type="button"
+                  onClick={() => setWizardStep(item.step)}
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition ${
+                    active
+                      ? "border-[var(--accent)] bg-[var(--accent)]/12 font-semibold text-[var(--text-primary)]"
+                      : passed
+                      ? "border-[#4E8B6E]/35 bg-[#4E8B6E]/10 text-[#3B7358] dark:text-[#6EB593]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#4E8B6E]/15 font-mono text-[11px] font-semibold text-[#3B7358] dark:text-[#6EB593]">
-                      {idx + 1}
-                    </span>
-                    <input
-                      type="text"
-                      value={row.url}
-                      onChange={(e) => updateRow(setLikedRows, row.id, { url: e.target.value })}
-                      onPaste={(e) => handleMultiPaste(e, likedRows, setLikedRows, row.id, 5)}
-                      placeholder="https://youtu.be/..."
-                      className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                    />
-                    {likedRows.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setLikedRows((prev) => prev.filter((r) => r.id !== row.id))}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5 pl-7">
-                    {LIKED_CHIPS.map((chip) => {
-                      const label = language === "vi" ? chip.vi : chip.en;
-                      const selected = row.tags.includes(label);
-                      return (
-                        <button
-                          key={chip.id}
-                          type="button"
-                          onClick={() => toggleRowTag(setLikedRows, row.id, label)}
-                          className={`btn-tactile rounded-full border px-2.5 py-0.5 text-[11px] transition ${
-                            selected
-                              ? "border-[#4E8B6E] bg-[#4E8B6E]/15 font-medium text-[#3B7358] dark:text-[#6EB593]"
-                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="pl-7">
-                    <input
-                      type="text"
-                      value={row.note}
-                      onChange={(e) => updateRow(setLikedRows, row.id, { note: e.target.value })}
-                      placeholder={
-                        language === "vi"
-                          ? "Cảm nhận ngắn (tùy chọn, vd: thích đoạn điệp khúc 0:45, giọng hát rất êm...)"
-                          : "Short feeling (optional, e.g. love the chorus at 0:45, warm vocal tone...)"
-                      }
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {likedRows.length < 5 && (
-              <button
-                type="button"
-                onClick={() => setLikedRows((prev) => [...prev, makeRow()])}
-                onMouseEnter={() => setHoverAddLiked(true)}
-                onMouseLeave={() => setHoverAddLiked(false)}
-                className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-dashed border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
-              >
-                <PlusSpringIcon hovered={hoverAddLiked} className="h-3.5 w-3.5 text-[var(--accent)]" />
-                {language === "vi" ? "Thêm bài thích" : "Add liked track"}
-              </button>
-            )}
-          </div>
-
-          {/* Disliked tracks */}
-          <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-xs font-semibold text-[var(--text-primary)]">
-                  <ScrambleText text={L.dislikedLinksLabel} />
-                </div>
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  {language === "vi"
-                    ? "Không bắt buộc — giúp AI biết chính xác kiểu nhạc làm bạn muốn bấm tua"
-                    : "Optional — teaches AI the exact sounds that make you skip"}
-                </div>
-              </div>
-              <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                {validDislikedRows.length}/3
-              </span>
-            </div>
-
-            <div className="space-y-2.5">
-              {dislikedRows.map((row, idx) => (
-                <div
-                  key={row.id}
-                  className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/70 p-3"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#E05A47]/15 font-mono text-[11px] font-semibold text-[#C44432] dark:text-[#F07D6C]">
-                      {idx + 1}
-                    </span>
-                    <input
-                      type="text"
-                      value={row.url}
-                      onChange={(e) => updateRow(setDislikedRows, row.id, { url: e.target.value })}
-                      onPaste={(e) => handleMultiPaste(e, dislikedRows, setDislikedRows, row.id, 3)}
-                      placeholder="https://youtu.be/..."
-                      className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                    />
-                    {dislikedRows.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDislikedRows((prev) => prev.filter((r) => r.id !== row.id))
-                        }
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5 pl-7">
-                    {DISLIKED_CHIPS.map((chip) => {
-                      const label = language === "vi" ? chip.vi : chip.en;
-                      const selected = row.tags.includes(label);
-                      return (
-                        <button
-                          key={chip.id}
-                          type="button"
-                          onClick={() => toggleRowTag(setDislikedRows, row.id, label)}
-                          className={`btn-tactile rounded-full border px-2.5 py-0.5 text-[11px] transition ${
-                            selected
-                              ? "border-[#E05A47] bg-[#E05A47]/15 font-medium text-[#C44432] dark:text-[#F07D6C]"
-                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="pl-7">
-                    <input
-                      type="text"
-                      value={row.note}
-                      onChange={(e) => updateRow(setDislikedRows, row.id, { note: e.target.value })}
-                      placeholder={
-                        language === "vi"
-                          ? "Đoạn nào làm bạn thấy khó chịu? (tùy chọn)"
-                          : "What part turned you off? (optional)"
-                      }
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {dislikedRows.length < 3 && (
-              <button
-                type="button"
-                onClick={() => setDislikedRows((prev) => [...prev, makeRow()])}
-                onMouseEnter={() => setHoverAddDisliked(true)}
-                onMouseLeave={() => setHoverAddDisliked(false)}
-                className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-dashed border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
-              >
-                <PlusSpringIcon hovered={hoverAddDisliked} className="h-3.5 w-3.5 text-[#E05A47]" />
-                {language === "vi" ? "Thêm bài ghét" : "Add disliked track"}
-              </button>
-            )}
-          </div>
-
-          {/* Global 1-tap Veto chips */}
-          <div className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-              <ShieldAlert className="h-3.5 w-3.5 text-[#E05A47]" />
-              <span>
-                {language === "vi"
-                  ? "Lỗi hay làm bạn tua bài (chọn nhanh 1 chạm, không bắt buộc)"
-                  : "Instant-skip dealbreakers (1-tap quick select, optional)"}
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {GLOBAL_VETO_CHIPS.map((chip) => {
-                const label = language === "vi" ? chip.vi : chip.en;
-                const selected = globalVetos.includes(label);
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => toggleGlobalVeto(label)}
-                    className={`btn-tactile rounded-full border px-3 py-1 text-xs transition ${
-                      selected
-                        ? "border-[#E05A47] bg-[#E05A47]/15 font-medium text-[#C44432] dark:text-[#F07D6C]"
-                        : "border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                      active
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                        : passed
+                        ? "bg-[#4E8B6E] text-white"
+                        : "bg-[var(--bg-surface)] text-[var(--text-muted)]"
                     }`}
                   >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+                    {item.step}
+                  </span>
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          {/* General extra note */}
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-              <ScrambleText text={L.extraNotesLabel} />
-            </label>
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => {
-                setNotes(e.target.value);
-                setShowEmptyContextNudge(false);
-              }}
-              placeholder={L.notePlaceholder}
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-            />
-          </div>
-
-          {showEmptyContextNudge && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D98A2B]/40 bg-[#D98A2B]/12 px-4 py-3 text-xs text-[#A86619] dark:text-[#E8A756]">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>
-                  {language === "vi"
-                    ? "Bạn chưa chọn lý do thích/ghét nào — bấm nhanh 1–2 thẻ gợi ý ở trên sẽ giúp AI lọc nhạc chuẩn hơn gấp đôi!"
-                    : "You haven't picked any tags or feelings yet — tapping 1–2 quick chips above helps AI match your taste much better!"}
-                </span>
+          {wizardStep === 1 && (
+            <div className="animate-view-enter space-y-5">
+              {/* Preferred Languages */}
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-[var(--text-primary)]">
+                  {language === "vi" ? "1. Ngôn ngữ nhạc bạn hay nghe" : "1. Preferred music languages"}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {LANGUAGE_OPTIONS.map((opt) => {
+                    const selected = preferredLanguages.includes(opt.id);
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => toggleChip(setPreferredLanguages, opt.id)}
+                        className={`btn-tactile rounded-full border px-3 py-1 text-xs transition ${
+                          selected
+                            ? "border-[var(--accent)] bg-[var(--accent)]/15 font-medium text-[var(--accent)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {language === "vi" ? opt.vi : opt.en}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleBuildFromLinks(true)}
-                className="btn-tactile shrink-0 rounded-lg border border-[#D98A2B]/45 bg-[var(--bg-surface)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)]"
-              >
-                {language === "vi" ? "Vẫn tạo luôn" : "Build anyway"}
-              </button>
+
+              {/* Priority Weights */}
+              <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                    <SlidersTuneIcon hovered={false} className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    {language === "vi"
+                      ? "2. Khi nghe một bài hát, bạn ưu tiên yếu tố nào?"
+                      : "2. What matters most to you in a song?"}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {PRIORITY_PRESETS.map((p) => {
+                    const isActive =
+                      p.weights.melody === priorityWeights.melody &&
+                      p.weights.beat === priorityWeights.beat &&
+                      p.weights.vocal === priorityWeights.vocal;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setPriorityWeights(p.weights)}
+                        className={`btn-tactile rounded-xl border px-3 py-1.5 text-xs transition ${
+                          isActive
+                            ? "border-[var(--accent)] bg-[var(--accent)]/15 font-semibold text-[var(--accent)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {language === "vi" ? p.vi : p.en}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-4 gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 p-2.5 text-center text-[11px]">
+                  <div>
+                    <div className="text-[var(--text-muted)]">Melody</div>
+                    <div className="font-semibold text-[var(--text-primary)]">{priorityWeights.melody}%</div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--text-muted)]">Beat</div>
+                    <div className="font-semibold text-[var(--text-primary)]">{priorityWeights.beat}%</div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--text-muted)]">Vocal</div>
+                    <div className="font-semibold text-[var(--text-primary)]">{priorityWeights.vocal}%</div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--text-muted)]">Lyric</div>
+                    <div className="font-semibold text-[var(--text-primary)]">{priorityWeights.lyric}%</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Listening Contexts & Vocal Style */}
+              <div className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
+                <label className="block text-xs font-semibold text-[var(--text-primary)]">
+                  {language === "vi" ? "3. Bối cảnh hay nghe nhất" : "3. Usual listening contexts"}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {CONTEXT_OPTIONS.map((opt) => {
+                    const label = language === "vi" ? opt.vi : opt.en;
+                    const selected = contexts.includes(label);
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => toggleChip(setContexts, label)}
+                        className={`btn-tactile rounded-full border px-3 py-1 text-xs transition ${
+                          selected
+                            ? "border-[#4E8B6E] bg-[#4E8B6E]/15 font-medium text-[#3B7358] dark:text-[#6EB593]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid gap-3 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                    {language === "vi" ? "Năng lượng" : "Energy"}
+                  </label>
+                  <select
+                    value={energyRange}
+                    onChange={(e) => setEnergyRange(e.target.value as typeof energyRange)}
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-2 text-xs text-[var(--text-primary)] focus:outline-none"
+                  >
+                    <option value="low">{language === "vi" ? "Nhẹ nhàng / Chill" : "Low / Chill"}</option>
+                    <option value="medium">{language === "vi" ? "Vừa phải" : "Medium"}</option>
+                    <option value="medium-high">{language === "vi" ? "Nhịp độ vừa-cao" : "Medium-High"}</option>
+                    <option value="high">{language === "vi" ? "Bùng nổ / High" : "High / Hype"}</option>
+                    <option value="varied">{language === "vi" ? "Linh hoạt theo mood" : "Varied"}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                    {language === "vi" ? "Cách vào bài (Hook)" : "Hook Speed"}
+                  </label>
+                  <select
+                    value={hookSpeed}
+                    onChange={(e) => setHookSpeed(e.target.value as typeof hookSpeed)}
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-2 text-xs text-[var(--text-primary)] focus:outline-none"
+                  >
+                    <option value="instant_5_10s">{language === "vi" ? "Cuốn ngay 5-10s đầu" : "Instant 5-10s hook"}</option>
+                    <option value="moderate_15_25s">{language === "vi" ? "Vừa (15-25s)" : "Moderate (15-25s)"}</option>
+                    <option value="slow_build_ok">{language === "vi" ? "Intro chậm vẫn ổn" : "Slow build ok"}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                    {language === "vi" ? "Độ khám phá nhạc mới" : "Exploration"}
+                  </label>
+                  <select
+                    value={explorationAppetite}
+                    onChange={(e) => setExplorationAppetite(e.target.value as ExplorationAppetite)}
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-2 text-xs text-[var(--text-primary)] focus:outline-none"
+                  >
+                    <option value="safe">{language === "vi" ? "An toàn (đúng gu ruột)" : "Safe (close to seeds)"}</option>
+                    <option value="balanced">{language === "vi" ? "Cân bằng" : "Balanced"}</option>
+                    <option value="adventurous">{language === "vi" ? "Thích tìm cái mới lạ" : "Adventurous"}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
+                <label className="block text-xs font-semibold text-[var(--text-primary)]">
+                  {language === "vi" ? "4. Gu giọng hát & phối khí" : "4. Vocal & production preferences"}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {VOCAL_OPTIONS.map((opt) => {
+                    const label = language === "vi" ? opt.vi : opt.en;
+                    const selected = vocalPrefs.includes(label);
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => toggleChip(setVocalPrefs, label)}
+                        className={`btn-tactile rounded-full border px-3 py-1 text-xs transition ${
+                          selected
+                            ? "border-[var(--accent)] bg-[var(--accent)]/15 font-medium text-[var(--accent)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => setWizardStep(2)}
+                  className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                >
+                  {L.nextStepBtn}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           )}
 
-          {statusMsg && (
-            <div className="flex items-center gap-2 rounded-xl bg-[var(--bg-muted)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
-              <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
-              {statusMsg}
-            </div>
-          )}
-          {error && (
-            <div className="rounded-xl bg-[#E05A47]/10 px-4 py-2.5 text-xs text-[#C44432] dark:text-[#F07D6C]">
-              {error}
+          {wizardStep === 2 && (
+            <div className="animate-view-enter space-y-5">
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                  <ShieldAlert className="h-4 w-4 text-[#E05A47]" />
+                  <span>
+                    {language === "vi"
+                      ? "Hard Veto — Những thứ khiến bạn bấm qua bài ngay lập tức (Loại thẳng)"
+                      : "Hard Veto — Instant-skip dealbreakers"}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {GLOBAL_VETO_CHIPS.map((chip) => {
+                    const label = language === "vi" ? chip.vi : chip.en;
+                    const selected = globalVetos.includes(label);
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => toggleChip(setGlobalVetos, label)}
+                        className={`btn-tactile rounded-full border px-3 py-1 text-xs transition ${
+                          selected
+                            ? "border-[#E05A47] bg-[#E05A47]/15 font-medium text-[#C44432] dark:text-[#F07D6C]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                  {globalVetos
+                    .filter((v) => !GLOBAL_VETO_CHIPS.some((c) => (language === "vi" ? c.vi : c.en) === v))
+                    .map((custom) => (
+                      <button
+                        key={custom}
+                        type="button"
+                        onClick={() => toggleChip(setGlobalVetos, custom)}
+                        className="btn-tactile inline-flex items-center gap-1 rounded-full border border-[#E05A47] bg-[#E05A47]/15 px-3 py-1 text-xs font-medium text-[#C44432] dark:text-[#F07D6C]"
+                      >
+                        {custom}
+                        <X className="h-3 w-3" />
+                      </button>
+                    ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={customVetoInput}
+                    onChange={(e) => setCustomVetoInput(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addCustomVeto())}
+                    placeholder={
+                      language === "vi"
+                        ? "Thêm lỗi Veto riêng (vd: nhạc remix quá chát)..."
+                        : "Add custom dealbreaker..."
+                    }
+                    className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={addCustomVeto}
+                    className="btn-tactile rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                  >
+                    + {language === "vi" ? "Thêm" : "Add"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
+                <label className="block text-xs font-semibold text-[var(--text-primary)]">
+                  {language === "vi"
+                    ? "Soft Dislike — Không thích lắm nhưng bài hay vẫn nghe (Trừ nhẹ điểm)"
+                    : "Soft Dislikes — Minor penalty, not an instant skip"}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {SOFT_DISLIKE_CHIPS.map((chip) => {
+                    const label = language === "vi" ? chip.vi : chip.en;
+                    const selected = softDislikes.includes(label);
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => toggleChip(setSoftDislikes, label)}
+                        className={`btn-tactile rounded-full border px-3 py-1 text-xs transition ${
+                          selected
+                            ? "border-[#D98A2B] bg-[#D98A2B]/15 font-medium text-[#A86619] dark:text-[#E8A756]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-2">
+                <button
+                  type="button"
+                  onClick={() => setWizardStep(1)}
+                  className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  {L.prevStepBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWizardStep(3)}
+                  className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                >
+                  {L.nextStepBtn}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => void handleBuildFromLinks(false)}
-              disabled={loading || !ready || otherJobRunning}
-              onMouseEnter={() => setHoverBuild(true)}
-              onMouseLeave={() => setHoverBuild(false)}
-              className="btn-tactile inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-            >
-              {loading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <SparkleTwinkleIcon hovered={hoverBuild} className="h-4 w-4" />
+          {wizardStep === 3 && (
+            <div className="animate-view-enter space-y-5">
+              {/* Seed Artists */}
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-[var(--text-primary)]">
+                  {language === "vi"
+                    ? "Nghệ sĩ / Producer ruột (tùy chọn)"
+                    : "Favorite Artists / Producers (optional)"}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={artistInput}
+                    onChange={(e) => setArtistInput(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addSeedArtist())}
+                    placeholder={
+                      language === "vi"
+                        ? "Nhập tên nghệ sĩ rồi bấm Enter (vd: Sơn Tùng M-TP, Keshi, Touliver...)"
+                        : "Type artist names and press Enter..."
+                    }
+                    className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={addSeedArtist}
+                    className="btn-tactile rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)]"
+                  >
+                    + {language === "vi" ? "Thêm" : "Add"}
+                  </button>
+                </div>
+                {seedArtists.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {seedArtists.map((artist) => (
+                      <span
+                        key={artist}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--accent)]/35 bg-[var(--accent)]/12 px-2.5 py-0.5 text-xs font-medium text-[var(--accent)]"
+                      >
+                        {artist}
+                        <button
+                          type="button"
+                          onClick={() => setSeedArtists((prev) => prev.filter((a) => a !== artist))}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Liked tracks */}
+              <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--text-primary)]">
+                      <ScrambleText text={L.likedLinksLabel} />
+                    </label>
+                    <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      {language === "vi"
+                        ? "Dán link YouTube HOẶC gõ tên bài hát rồi bấm Tìm để chọn nhanh (khuyến khích 2–5 bài)."
+                        : "Paste a YouTube link OR type a song name and click Search (2–5 tracks recommended)."}
+                    </p>
+                  </div>
+                  <span className="text-[11px] text-[var(--text-muted)]">{likedRows.length}/5</span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {likedRows.map((row, idx) =>
+                    renderTrackRow(row, idx, "liked", setLikedRows, LIKED_CHIPS, 1)
+                  )}
+                </div>
+
+                {likedRows.length < 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setLikedRows((prev) => [...prev, makeRow()])}
+                    onMouseEnter={() => setHoverAddLiked(true)}
+                    onMouseLeave={() => setHoverAddLiked(false)}
+                    className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-dashed border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+                  >
+                    <PlusSpringIcon hovered={hoverAddLiked} className="h-3.5 w-3.5 text-[#4E8B6E]" />
+                    {language === "vi" ? "Thêm bài thích" : "Add liked track"}
+                  </button>
+                )}
+              </div>
+
+              {/* Disliked tracks */}
+              <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--text-primary)]">
+                      <ScrambleText text={L.dislikedLinksLabel} />
+                    </label>
+                    <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      {language === "vi"
+                        ? "Dán hoặc tìm bài bạn không thích để AI tránh lặp lại kiểu nhạc đó (tối đa 3 bài)."
+                        : "Paste or search tracks you dislike so AI avoids that sound (max 3)."}
+                    </p>
+                  </div>
+                  <span className="text-[11px] text-[var(--text-muted)]">{dislikedRows.length}/3</span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {dislikedRows.map((row, idx) =>
+                    renderTrackRow(row, idx, "disliked", setDislikedRows, DISLIKED_CHIPS, 0)
+                  )}
+                </div>
+
+                {dislikedRows.length < 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setDislikedRows((prev) => [...prev, makeRow()])}
+                    onMouseEnter={() => setHoverAddDisliked(true)}
+                    onMouseLeave={() => setHoverAddDisliked(false)}
+                    className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-dashed border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+                  >
+                    <PlusSpringIcon hovered={hoverAddDisliked} className="h-3.5 w-3.5 text-[#E05A47]" />
+                    {language === "vi" ? "Thêm bài ghét" : "Add disliked track"}
+                  </button>
+                )}
+              </div>
+
+              {/* Extra note */}
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                  <ScrambleText text={L.extraNotesLabel} />
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => {
+                    setNotes(e.target.value);
+                    setShowEmptyContextNudge(false);
+                  }}
+                  placeholder={L.notePlaceholder}
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                />
+              </div>
+
+              {showEmptyContextNudge && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D98A2B]/40 bg-[#D98A2B]/12 px-4 py-3 text-xs text-[#A86619] dark:text-[#E8A756]">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>
+                      {language === "vi"
+                        ? "Bạn chưa chọn lý do thích/ghét nào — bấm nhanh 1–2 thẻ gợi ý ở trên sẽ giúp AI lọc nhạc chuẩn hơn gấp đôi!"
+                        : "You haven't picked any tags or feelings yet — tapping 1–2 quick chips above helps AI match your taste much better!"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleBuildFromLinks(true)}
+                    className="btn-tactile shrink-0 rounded-lg border border-[#D98A2B]/45 bg-[var(--bg-surface)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)]"
+                  >
+                    {language === "vi" ? "Vẫn tạo luôn" : "Build anyway"}
+                  </button>
+                </div>
               )}
-              <ScrambleText text={L.buildDnaBtn} />
-            </button>
-            {loading && (
-              <button
-                onClick={handleStop}
-                onMouseEnter={() => setHoverStop(true)}
-                onMouseLeave={() => setHoverStop(false)}
-                className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-[#E05A47]/40 bg-[#E05A47]/12 px-4 py-2.5 text-sm font-semibold text-[#C44432] hover:bg-[#E05A47]/20 dark:text-[#F07D6C]"
-              >
-                <StopSquareIcon hovered={hoverStop} className="h-3.5 w-3.5" />
-                {language === "vi" ? "Dừng" : "Stop"}
-              </button>
-            )}
-          </div>
+
+              {statusMsg && (
+                <div className="flex items-center gap-2 rounded-xl bg-[var(--bg-muted)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+                  {statusMsg}
+                </div>
+              )}
+              {error && (
+                <div className="rounded-xl bg-[#E05A47]/10 px-4 py-2.5 text-xs text-[#C44432] dark:text-[#F07D6C]">
+                  {error}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setWizardStep(2)}
+                  className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  {L.prevStepBtn}
+                </button>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => void handleBuildFromLinks(false)}
+                    disabled={loading || !ready || otherJobRunning}
+                    onMouseEnter={() => setHoverBuild(true)}
+                    onMouseLeave={() => setHoverBuild(false)}
+                    className="btn-tactile inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                  >
+                    {loading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <SparkleTwinkleIcon hovered={hoverBuild} className="h-4 w-4" />
+                    )}
+                    <ScrambleText text={L.buildDnaBtn} />
+                  </button>
+                  {loading && (
+                    <button
+                      onClick={handleStop}
+                      onMouseEnter={() => setHoverStop(true)}
+                      onMouseLeave={() => setHoverStop(false)}
+                      className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-[#E05A47]/40 bg-[#E05A47]/12 px-4 py-2.5 text-sm font-semibold text-[#C44432] hover:bg-[#E05A47]/20 dark:text-[#F07D6C]"
+                    >
+                      <StopSquareIcon hovered={hoverStop} className="h-3.5 w-3.5" />
+                      {language === "vi" ? "Dừng" : "Stop"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div

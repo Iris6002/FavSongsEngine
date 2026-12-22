@@ -14,26 +14,45 @@ import {
   streamAudio,
 } from "../services/media.js";
 import {
+  applyProbingAnswer,
+  applyProfilePatch,
+  dismissProbingQuestion,
+  resolvePendingChangeLogEntry,
+  revertChangeLogEntry,
+} from "../services/profile-v2.js";
+import {
+  appendBehaviorSignal,
   clearHistory,
+  clearPendingSignals,
   createPlaylist,
   deletePlaylist,
   formatPlaylistProfile,
   getChatHistory,
   getConfig,
   getCoreDna,
+  getCoreProfile,
   getHistory,
+  getPendingSignals,
   getPlaylist,
   listPlaylists,
   saveChatHistory,
   saveConfig,
   saveCoreDna,
+  saveCoreProfile,
   savePlaylist,
   updatePlaylist,
   upsertHistoryTrack,
   USER_DATA_DIR,
 } from "../services/storage.js";
 import { getUsageSnapshot, resetUsageToday } from "../services/usage.js";
-import type { ChatMessage, CookiesBrowser, PlaylistColor, TrackRecord } from "../types.js";
+import type {
+  BehaviorSignal,
+  ChatMessage,
+  CookiesBrowser,
+  CoreTasteProfile,
+  PlaylistColor,
+  TrackRecord,
+} from "../types.js";
 
 export const apiRouter = Router();
 
@@ -218,7 +237,102 @@ apiRouter.put("/config", (req, res) => {
 });
 
 apiRouter.get("/profile", (_req, res) => {
-  res.json(getCoreDna());
+  res.json({
+    ...getCoreDna(),
+    structured: getCoreProfile(),
+    pendingSignalsCount: getPendingSignals().length,
+  });
+});
+
+apiRouter.put("/profile/structured", (req, res) => {
+  if (activeHeavyJob?.kind === "onboarding") {
+    const lang = getConfig().language;
+    res.status(409).json({
+      error:
+        lang === "en"
+          ? "Taste DNA setup is currently running. Please wait or click Stop before saving manual edits."
+          : "Đang tạo hồ sơ gu gốc, vui lòng đợi xong hoặc bấm Dừng trước khi lưu chỉnh sửa thủ công.",
+    });
+    return;
+  }
+  const { profile } = req.body as { profile?: CoreTasteProfile };
+  if (!profile || profile.version !== 2) {
+    res.status(400).json({ error: "Valid CoreTasteProfile v2 is required" });
+    return;
+  }
+  const lang = getConfig().language;
+  const saved = saveCoreProfile(profile, lang);
+  res.json({ ...saved, pendingSignalsCount: getPendingSignals().length });
+});
+
+apiRouter.post("/profile/probe-answer", (req, res) => {
+  const { questionId, selectedOptions } = req.body as {
+    questionId?: string;
+    selectedOptions?: string[];
+  };
+  const current = getCoreProfile();
+  if (!current || !questionId || !Array.isArray(selectedOptions)) {
+    res.status(400).json({ error: "Core profile, questionId, and selectedOptions are required" });
+    return;
+  }
+  const lang = getConfig().language;
+  const updated = applyProbingAnswer(current, questionId, selectedOptions, lang);
+  const saved = saveCoreProfile(updated, lang);
+  res.json({ ...saved, pendingSignalsCount: getPendingSignals().length });
+});
+
+apiRouter.post("/profile/probe-dismiss", (req, res) => {
+  const { questionId } = req.body as { questionId?: string };
+  const current = getCoreProfile();
+  if (!current || !questionId) {
+    res.status(400).json({ error: "Core profile and questionId are required" });
+    return;
+  }
+  const lang = getConfig().language;
+  const updated = dismissProbingQuestion(current, questionId);
+  const saved = saveCoreProfile(updated, lang);
+  res.json({ ...saved, pendingSignalsCount: getPendingSignals().length });
+});
+
+apiRouter.post("/profile/changelog/:id/revert", (req, res) => {
+  const current = getCoreProfile();
+  if (!current) {
+    res.status(404).json({ error: "Structured profile not found" });
+    return;
+  }
+  const lang = getConfig().language;
+  const updated = revertChangeLogEntry(current, req.params.id, lang);
+  const saved = saveCoreProfile(updated, lang);
+  res.json({ ...saved, pendingSignalsCount: getPendingSignals().length });
+});
+
+apiRouter.post("/profile/changelog/:id/resolve", (req, res) => {
+  const { action } = req.body as { action?: "approve" | "dismiss" };
+  const current = getCoreProfile();
+  if (!current || (action !== "approve" && action !== "dismiss")) {
+    res.status(400).json({ error: "Valid profile and action (approve|dismiss) required" });
+    return;
+  }
+  const lang = getConfig().language;
+  const updated = resolvePendingChangeLogEntry(current, req.params.id, action, lang);
+  const saved = saveCoreProfile(updated, lang);
+  res.json({ ...saved, pendingSignalsCount: getPendingSignals().length });
+});
+
+apiRouter.get("/media/search", async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  if (!q) {
+    res.status(400).json({ error: "Query q is required" });
+    return;
+  }
+  const ac = new AbortController();
+  req.on("close", () => ac.abort());
+  try {
+    const results = await searchYouTube([q], 6, ac.signal);
+    res.json({ results });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Search failed" });
+  }
 });
 
 apiRouter.put("/profile", (req, res) => {
@@ -536,6 +650,7 @@ apiRouter.post("/onboarding/build", async (req, res) => {
       dislikedItems = [],
       globalVetos = [],
       notes = "",
+      structuredInput,
     } = req.body as {
       likedUrls?: string[];
       dislikedUrls?: string[];
@@ -543,6 +658,7 @@ apiRouter.post("/onboarding/build", async (req, res) => {
       dislikedItems?: Array<{ url: string; tags?: string[]; note?: string }>;
       globalVetos?: string[];
       notes?: string;
+      structuredInput?: Partial<CoreTasteProfile>;
     };
     const provider = getProvider(config);
 
@@ -572,7 +688,7 @@ apiRouter.post("/onboarding/build", async (req, res) => {
     const likedList = normalizeItems(likedItems, likedUrls);
     const dislikedList = normalizeItems(dislikedItems, dislikedUrls);
 
-    if (likedList.length === 0) {
+    if (likedList.length === 0 && !structuredInput) {
       sendSse(res, "error", {
         message:
           config.language === "en"
@@ -636,17 +752,20 @@ apiRouter.post("/onboarding/build", async (req, res) => {
           : "AI đang nghe các bài mẫu kèm cảm nhận của bạn để tổng hợp Hồ sơ gu gốc...",
     });
 
-    const markdown = await provider.synthesizeOnboardingDna({
+    const structuredProfile = await provider.synthesizeStructuredOnboarding({
       likedAudios,
       dislikedAudios,
       globalVetos: Array.isArray(globalVetos) ? globalVetos.filter(Boolean).slice(0, 10) : [],
       userNotes: notes,
+      structuredInput,
       language: config.language,
       signal,
     });
 
-    const saved = saveCoreDna(markdown);
-    saveConfig({ seedVideoIds: likedList.map((item) => item.id) });
+    const saved = saveCoreProfile(structuredProfile, config.language);
+    if (likedList.length > 0) {
+      saveConfig({ seedVideoIds: likedList.map((item) => item.id) });
+    }
     sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
     sendSse(res, "done", saved);
     res.end();
@@ -748,6 +867,7 @@ apiRouter.post("/evaluate", async (req, res) => {
         audioPath,
         meta,
         coreDna: dna,
+        structuredCore: getCoreProfile(),
         vibeContent: playlistProfile,
         language: config.language,
         signal,
@@ -923,6 +1043,7 @@ apiRouter.post("/hunt", async (req, res) => {
 
       const queries = await provider.generateSearchQueries({
         coreDna: dna,
+        structuredCore: getCoreProfile(),
         vibeContent: playlistProfile,
         userPrompt:
           round === 1
@@ -1021,6 +1142,7 @@ apiRouter.post("/hunt", async (req, res) => {
             audioPath,
             meta,
             coreDna: dna,
+            structuredCore: getCoreProfile(),
             vibeContent: playlistProfile || undefined,
             language: config.language,
             signal,
@@ -1090,11 +1212,85 @@ apiRouter.post("/hunt", async (req, res) => {
   }
 });
 
+async function flushSignalsWithAi(): Promise<{
+  synthesized: boolean;
+  applied: boolean;
+  summary?: string;
+}> {
+  const core = getCoreProfile();
+  const signals = getPendingSignals();
+  const config = getConfig();
+  if (!core || signals.length === 0 || !isApiConfigured(config) || activeHeavyJob) {
+    return { synthesized: false, applied: false };
+  }
+  const provider = getProvider(config);
+  const result = await provider.synthesizeSignalsPatch({
+    profile: core,
+    signals,
+    language: config.language,
+  });
+  clearPendingSignals();
+  if (!result.shouldUpdate) {
+    return { synthesized: true, applied: false, summary: result.summary };
+  }
+  const patched = applyProfilePatch(core, result.patch, {
+    source: "batch_signals",
+    summary: result.summary || "Refined from recent listening signals",
+    language: config.language,
+    newOpenQuestions: result.newOpenQuestions,
+  });
+  saveCoreProfile(patched.profile, config.language);
+  return { synthesized: true, applied: patched.applied, summary: result.summary };
+}
+
+apiRouter.post("/signals", async (req, res) => {
+  const body = req.body as Partial<BehaviorSignal> & { flush?: boolean };
+  if (!body.kind || !body.videoId || !body.title) {
+    res.status(400).json({ error: "kind, videoId, and title are required" });
+    return;
+  }
+  const signalItem: BehaviorSignal = {
+    id: `sig_${Date.now()}`,
+    at: new Date().toISOString(),
+    kind: body.kind,
+    videoId: body.videoId,
+    title: body.title,
+    channel: body.channel || "YouTube",
+    predictedScore: body.predictedScore,
+    userScore: body.userScore,
+    tags: Array.isArray(body.tags) ? body.tags.slice(0, 8) : undefined,
+    note: typeof body.note === "string" ? body.note.slice(0, 200) : undefined,
+    listenRatio: typeof body.listenRatio === "number" ? body.listenRatio : undefined,
+    listenedSec: typeof body.listenedSec === "number" ? body.listenedSec : undefined,
+  };
+  const queue = appendBehaviorSignal(signalItem);
+  if ((body.flush || queue.length >= 4) && !activeHeavyJob) {
+    try {
+      const outcome = await flushSignalsWithAi();
+      res.json({ pendingCount: getPendingSignals().length, ...outcome });
+      return;
+    } catch {
+      // keep queued signals if AI fails
+    }
+  }
+  res.json({ pendingCount: queue.length, synthesized: false, applied: false });
+});
+
+apiRouter.post("/signals/flush", async (_req, res) => {
+  try {
+    const outcome = await flushSignalsWithAi();
+    res.json({ pendingCount: getPendingSignals().length, ...outcome });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Failed to synthesize signals" });
+  }
+});
+
 apiRouter.post("/rate", async (req, res) => {
-  const { videoId, userScore, userNote = "" } = req.body as {
+  const { videoId, userScore, userNote = "", tags = [] } = req.body as {
     videoId?: string;
     userScore?: number;
     userNote?: string;
+    tags?: string[];
   };
   if (!videoId || typeof userScore !== "number") {
     res.status(400).json({ error: "videoId and numeric userScore required" });
@@ -1120,24 +1316,48 @@ apiRouter.post("/rate", async (req, res) => {
   let learnedInsight = "";
   let dnaUpdated = false;
 
+  const cleanTags = Array.isArray(tags) ? tags.filter(Boolean).slice(0, 8) : [];
+  appendBehaviorSignal({
+    id: `sig_rate_${Date.now()}`,
+    at: new Date().toISOString(),
+    kind: cleanTags.length > 0 ? "quick_feedback" : "rate",
+    videoId: existing.videoId,
+    title: existing.title,
+    channel: existing.channel,
+    predictedScore: existing.evaluation?.predictedScore,
+    userScore,
+    tags: cleanTags,
+    note: userNote,
+  });
+
   const scoreDelta = Math.abs(userScore - (existing.evaluation?.predictedScore ?? userScore));
-  const shouldCallAi = scoreDelta >= 1.5 || userNote.trim().length > 0;
+  const shouldCallAi = scoreDelta >= 1.5 || userNote.trim().length > 0 || cleanTags.length > 0;
 
   if (shouldCallAi && isApiConfigured(config)) {
     try {
-      const provider = getProvider(config);
-      const dna = getCoreDna().content;
-      const evolved = await provider.evolveDnaFromRating({
-        coreDna: dna,
-        track: existing,
-        userScore,
-        userNote,
-        language: config.language,
-      });
-      learnedInsight = evolved.learnedInsight;
-      if (evolved.shouldUpdate && evolved.updatedCoreDna.trim()) {
-        saveCoreDna(evolved.updatedCoreDna);
-        dnaUpdated = true;
+      const structured = getCoreProfile();
+      if (structured) {
+        const queue = getPendingSignals();
+        if (queue.length >= 3 || scoreDelta >= 2.5 || userNote.trim().length > 0) {
+          const outcome = await flushSignalsWithAi();
+          learnedInsight = outcome.summary || "";
+          dnaUpdated = outcome.applied;
+        }
+      } else {
+        const provider = getProvider(config);
+        const dna = getCoreDna().content;
+        const evolved = await provider.evolveDnaFromRating({
+          coreDna: dna,
+          track: existing,
+          userScore,
+          userNote,
+          language: config.language,
+        });
+        learnedInsight = evolved.learnedInsight;
+        if (evolved.shouldUpdate && evolved.updatedCoreDna.trim()) {
+          saveCoreDna(evolved.updatedCoreDna);
+          dnaUpdated = true;
+        }
       }
     } catch {
       // non-fatal if AI evolution fails
@@ -1185,6 +1405,7 @@ apiRouter.post("/chat", async (req, res) => {
     const result = await provider.chat({
       messages: nextMessages,
       coreDna: dna,
+      structuredCore: getCoreProfile(),
       vibeContent: playlistProfile,
       recentHistory: getHistory(),
       language: config.language,

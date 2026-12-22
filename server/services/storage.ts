@@ -2,22 +2,28 @@ import fs from "node:fs";
 import path from "node:path";
 import type {
   AppConfig,
+  BehaviorSignal,
   ChatMessage,
+  CoreTasteProfile,
+  Language,
   Playlist,
   PlaylistColor,
   TrackRecord,
 } from "../types.js";
+import { compileProfileToMarkdown, recalculateConfidence } from "./profile-v2.js";
 
 export const USER_DATA_DIR = process.env.FAVSONGS_USER_DATA_DIR
   ? path.resolve(process.env.FAVSONGS_USER_DATA_DIR)
   : path.resolve(process.cwd(), "user-data");
 const PROFILES_DIR = path.join(USER_DATA_DIR, "profiles");
 const CORE_DNA_PATH = path.join(PROFILES_DIR, "core-dna.md");
+const CORE_DNA_JSON_PATH = path.join(PROFILES_DIR, "core-dna.json");
 const PLAYLISTS_DIR = path.join(USER_DATA_DIR, "playlists");
 const CACHE_DIR = path.join(USER_DATA_DIR, ".cache");
 const CONFIG_PATH = path.join(USER_DATA_DIR, "config.json");
 const HISTORY_PATH = path.join(USER_DATA_DIR, "history.json");
 const CHAT_PATH = path.join(USER_DATA_DIR, "chat-history.json");
+const SIGNALS_PATH = path.join(USER_DATA_DIR, "taste-signals.json");
 
 const DEFAULT_CONFIG: AppConfig = {
   provider: "gemini",
@@ -59,6 +65,10 @@ export function initStorage() {
 
   if (!fs.existsSync(CHAT_PATH)) {
     fs.writeFileSync(CHAT_PATH, "[]", "utf8");
+  }
+
+  if (!fs.existsSync(SIGNALS_PATH)) {
+    fs.writeFileSync(SIGNALS_PATH, "[]", "utf8");
   }
 
   // Clean up legacy auto-seeded empty default playlist from older app versions
@@ -143,6 +153,69 @@ export function saveCoreDna(content: string): { content: string; filePath: strin
   };
 }
 
+export function getCoreProfile(): CoreTasteProfile | null {
+  initStorage();
+  if (!fs.existsSync(CORE_DNA_JSON_PATH)) return null;
+  try {
+    const raw = fs.readFileSync(CORE_DNA_JSON_PATH, "utf8");
+    const parsed = JSON.parse(raw) as Partial<CoreTasteProfile>;
+    if (parsed && parsed.version === 2) {
+      return parsed as CoreTasteProfile;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCoreProfile(
+  profile: CoreTasteProfile,
+  language: Language = "vi"
+): { profile: CoreTasteProfile; content: string; filePath: string; updatedAt: string } {
+  initStorage();
+  const normalized = recalculateConfidence(profile, language);
+  fs.writeFileSync(CORE_DNA_JSON_PATH, JSON.stringify(normalized, null, 2), "utf8");
+  const compiled = compileProfileToMarkdown(normalized, language);
+  const mdSaved = saveCoreDna(compiled);
+  return {
+    profile: normalized,
+    content: mdSaved.content,
+    filePath: mdSaved.filePath,
+    updatedAt: mdSaved.updatedAt,
+  };
+}
+
+export function getPendingSignals(): BehaviorSignal[] {
+  initStorage();
+  try {
+    const raw = fs.readFileSync(SIGNALS_PATH, "utf8");
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as BehaviorSignal[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function appendBehaviorSignal(signal: BehaviorSignal): BehaviorSignal[] {
+  const current = getPendingSignals();
+  const nowMs = Date.now();
+  const isDuplicate = current.some(
+    (s) =>
+      s.videoId === signal.videoId &&
+      s.kind === signal.kind &&
+      nowMs - new Date(s.at).getTime() < 10 * 60 * 1000
+  );
+  if (isDuplicate) return current;
+  const next = [signal, ...current].slice(0, 40);
+  fs.writeFileSync(SIGNALS_PATH, JSON.stringify(next, null, 2), "utf8");
+  return next;
+}
+
+export function clearPendingSignals(): void {
+  initStorage();
+  fs.writeFileSync(SIGNALS_PATH, "[]", "utf8");
+}
+
 function normalizePlaylist(raw: Partial<Playlist> & { id: string }): Playlist {
   return {
     id: raw.id,
@@ -151,6 +224,7 @@ function normalizePlaylist(raw: Partial<Playlist> & { id: string }): Playlist {
     color: raw.color || "coral",
     isExplore: Boolean(raw.isExplore),
     profileContent: typeof raw.profileContent === "string" ? raw.profileContent : "",
+    ...(raw.dnaOverride ? { dnaOverride: raw.dnaOverride } : {}),
     seedVideoIds: Array.isArray(raw.seedVideoIds)
       ? raw.seedVideoIds.filter((x): x is string => typeof x === "string" && x.length > 0)
       : [],
@@ -272,7 +346,10 @@ export function createPlaylist(input: {
 export function updatePlaylist(
   id: string,
   patch: Partial<
-    Pick<Playlist, "name" | "description" | "color" | "isExplore" | "profileContent" | "seedVideoIds">
+    Pick<
+      Playlist,
+      "name" | "description" | "color" | "isExplore" | "profileContent" | "seedVideoIds" | "dnaOverride"
+    >
   >
 ): Playlist | null {
   const current = getPlaylist(id);
@@ -284,6 +361,7 @@ export function updatePlaylist(
     ...(patch.color ? { color: patch.color } : {}),
     ...(typeof patch.isExplore === "boolean" ? { isExplore: patch.isExplore } : {}),
     ...(typeof patch.profileContent === "string" ? { profileContent: patch.profileContent } : {}),
+    ...(patch.dnaOverride ? { dnaOverride: patch.dnaOverride } : {}),
     ...(Array.isArray(patch.seedVideoIds) ? { seedVideoIds: patch.seedVideoIds } : {}),
   };
   return savePlaylist(next);

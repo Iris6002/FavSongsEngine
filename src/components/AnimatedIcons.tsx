@@ -820,3 +820,83 @@ export function SearchLensIcon({ hovered = false, className = "h-3.5 w-3.5" }: I
     </svg>
   );
 }
+
+/**
+ * Undo Arc:
+ * - On hover: rotates counter-clockwise to signal reverting a change.
+ */
+export function UndoArcIcon({ hovered = false, className = "h-3.5 w-3.5" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      style={{
+        transition: "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)",
+        transform: hovered ? "rotate(-28deg) scale(1.06)" : "rotate(0deg) scale(1)",
+      }}
+    >
+      <path d="M3 7v6h6" />
+      <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
+    </svg>
+  );
+}
+
+/**
+ * Sliders Tune:
+ * - On hover: knobs slide subtly in opposite directions.
+ */
+export function SlidersTuneIcon({ hovered = false, className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <line x1="4" y1="21" x2="4" y2="14" />
+      <line x1="4" y1="10" x2="4" y2="3" />
+      <line x1="12" y1="21" x2="12" y2="12" />
+      <line x1="12" y1="8" x2="12" y2="3" />
+      <line x1="20" y1="21" x2="20" y2="16" />
+      <line x1="20" y1="12" x2="20" y2="3" />
+      <line
+        x1="2"
+        y1="14"
+        x2="6"
+        y2="14"
+        style={{
+          transition: "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)",
+          transform: hovered ? "translateY(-2px)" : "translateY(0px)",
+        }}
+      />
+      <line
+        x1="10"
+        y1="8"
+        x2="14"
+        y2="8"
+        style={{
+          transition: "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)",
+          transform: hovered ? "translateY(2px)" : "translateY(0px)",
+        }}
+      />
+      <line
+        x1="18"
+        y1="16"
+        x2="22"
+        y2="16"
+        style={{
+          transition: "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)",
+          transform: hovered ? "translateY(-2px)" : "translateY(0px)",
+        }}
+      />
+    </svg>
+  );
+}

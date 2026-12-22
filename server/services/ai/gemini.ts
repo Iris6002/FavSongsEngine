@@ -1,7 +1,14 @@
 import fs from "node:fs";
 import { GoogleGenAI, Type } from "@google/genai";
-import type { TrackEvaluation } from "../../types.js";
+import type {
+  CalibrationAnchor,
+  CoreTasteProfile,
+  OpenTasteQuestion,
+  TasteProfilePatch,
+  TrackEvaluation,
+} from "../../types.js";
 import { prepareAudioForAi } from "../media.js";
+import { createDefaultCoreTasteProfile, recalculateConfidence } from "../profile-v2.js";
 import { recordAiError, recordAiUsage } from "../usage.js";
 import type {
   AIProvider,
@@ -15,6 +22,8 @@ import type {
   SyncPlaylistToCoreInput,
   SyncPlaylistToCoreResult,
   SynthesizeDnaInput,
+  SynthesizeSignalsPatchInput,
+  SynthesizeSignalsPatchResult,
 } from "./types.js";
 
 export type AiServiceErrorCode =
@@ -43,14 +52,76 @@ function clipText(str: string, maxChars: number): string {
   return `${trimmed.slice(0, maxChars)}\n...(trimmed)`;
 }
 
-function parseJsonSafe<T>(raw: string): T {
+function repairTruncatedJson(input: string): string {
+  const start = input.indexOf("{");
+  if (start < 0) return input;
+  let text = input.slice(start).trim();
+
+  // Walk characters to track open string and bracket stack
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      stack.push("}");
+    } else if (ch === "[") {
+      stack.push("]");
+    } else if (ch === "}" || ch === "]") {
+      if (stack.length > 0 && stack[stack.length - 1] === ch) {
+        stack.pop();
+      }
+    }
+  }
+
+  if (inString) {
+    if (escaped) text = text.slice(0, -1);
+    text += '"';
+  }
+
+  // Strip trailing dangling colon / comma / incomplete property key
+  text = text.replace(/,\s*$/, "");
+  text = text.replace(/:\s*$/, ": null");
+  text = text.replace(/,\s*"[^"]*"\s*$/, "");
+
+  while (stack.length > 0) {
+    text += stack.pop();
+  }
+  return text;
+}
+
+function parseJsonSafe<T>(raw: string, fallback?: T): T {
   const cleaned = raw
     .trim()
     .replace(/^```json\s*/i, "")
     .replace(/^```\s*/i, "")
     .replace(/```$/i, "")
     .trim();
-  return JSON.parse(cleaned) as T;
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch (firstErr) {
+    try {
+      return JSON.parse(repairTruncatedJson(cleaned)) as T;
+    } catch {
+      if (fallback !== undefined) {
+        return fallback;
+      }
+      throw firstErr;
+    }
+  }
 }
 
 function fileToAudioPart(audioPath: string) {
@@ -150,6 +221,67 @@ const QUERIES_RESPONSE_SCHEMA = {
     },
   },
   required: ["queries"],
+};
+
+const ONBOARDING_STRUCTURED_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    productionStyle: { type: Type.ARRAY, items: { type: Type.STRING } },
+    vocalPreference: { type: Type.ARRAY, items: { type: Type.STRING } },
+    artists: { type: Type.ARRAY, items: { type: Type.STRING } },
+    producers: { type: Type.ARRAY, items: { type: Type.STRING } },
+    subgenres: { type: Type.ARRAY, items: { type: Type.STRING } },
+    extraNotes: { type: Type.ARRAY, items: { type: Type.STRING } },
+    lovedSummaries: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          sonicSummary: { type: Type.STRING },
+        },
+        required: ["title", "sonicSummary"],
+      },
+    },
+    dislikedSummaries: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          sonicSummary: { type: Type.STRING },
+        },
+        required: ["title", "sonicSummary"],
+      },
+    },
+    openQuestions: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          id: { type: Type.STRING },
+          dimension: {
+            type: Type.STRING,
+            enum: ["vocalBoundary", "languages", "sonicProfile", "hardVetos"],
+          },
+          question: { type: Type.STRING },
+          options: { type: Type.ARRAY, items: { type: Type.STRING } },
+        },
+        required: ["id", "dimension", "question", "options"],
+      },
+    },
+  },
+  required: [
+    "productionStyle",
+    "vocalPreference",
+    "artists",
+    "producers",
+    "subgenres",
+    "extraNotes",
+    "lovedSummaries",
+    "dislikedSummaries",
+    "openQuestions",
+  ],
 };
 
 const deadModels = new Set<string>();
@@ -430,9 +562,20 @@ export class GeminiProvider implements AIProvider {
         : "";
 
     const hasPlaylistVibe = Boolean(input.vibeContent?.trim());
+    const sc = input.structuredCore;
+    const dynamicRubric = sc
+      ? `\nUSER STRUCTURED PREFERENCES (MUST DRIVE SCORING):
+- Priority Weights: Melody ${sc.priorityWeights.melody}% | Beat/Production ${sc.priorityWeights.beat}% | Vocal ${sc.priorityWeights.vocal}% | Lyric ${sc.priorityWeights.lyric}%
+- Preferred Languages: ${sc.languages.preferred.join(", ") || "Any"} | Avoid Languages: ${sc.languages.avoid.join(", ") || "None"}
+- Target Energy: ${sc.sonicProfile.energyRange} | Hook Speed: ${sc.sonicProfile.hookSpeed}
+- Hard Vetos (INSTANT 1.0–4.0 VETO if triggered): ${sc.hardVetos.join("; ") || "None"}
+- Soft Dislikes (minor -0.5 to -1.5 penalty, NOT auto-veto): ${sc.softDislikes.join("; ") || "None"}`
+      : "";
+
     const prompt = `Strict, objective Music Taste Filter AI. Listen carefully to the attached stereo MP3 before judging.
 
 TRACK: ${input.meta.title} — ${input.meta.channel} (${input.meta.durationText})${clipNote}
+${dynamicRubric}
 
 ${
   hasPlaylistVibe
@@ -501,7 +644,16 @@ STRICT SCORING RUBRIC & ADVERSARIAL SELF-CHECK:
       .join("\n");
 
     const hasPlaylistVibe = Boolean(input.vibeContent?.trim());
-    const prompt = `Expert YouTube Music Scout. Generate 5 high-precision YouTube search queries that return real, high-quality tracks (NOT generic nonstop mixes, karaoke, or spam channels).
+    const sc = input.structuredCore;
+    const structuredHints = sc
+      ? `\nSTRUCTURED SCOUT GUARDRAILS:
+- Preferred Languages: ${sc.languages.preferred.join(", ") || "Any"} (Avoid: ${sc.languages.avoid.join(", ") || "None"})
+- Seed Artists/Producers/Sub-genres: ${[...sc.seedEntities.artists, ...sc.seedEntities.producers, ...sc.seedEntities.subgenres].slice(0, 10).join(", ") || "None"}
+- Listening Contexts: ${sc.sonicProfile.contexts.join(", ") || "Any"} | Energy: ${sc.sonicProfile.energyRange}
+- Exploration Appetite: ${sc.explorationAppetite} (safe = stick tight to seed artists; balanced = 3 tight + 2 adjacent; adventurous = fresh adjacent sub-genres)`
+      : "";
+
+    const prompt = `Expert YouTube Music Scout. Generate 5 high-precision YouTube search queries that return real, high-quality tracks (NOT generic nonstop mixes, karaoke, or spam channels).${structuredHints}
 ${
   hasPlaylistVibe
     ? `PRIORITY: Queries MUST primarily match the Playlist DNA (genre, mood, tempo, language). Use Core DNA only as quality/veto guardrails.
@@ -612,6 +764,244 @@ Be concrete about actual sonic traits heard AND weave in every user tag/note/dea
     });
 
     return (response.text || "").trim();
+  }
+
+  async synthesizeStructuredOnboarding(input: SynthesizeDnaInput): Promise<CoreTasteProfile> {
+    const langText = input.language === "en" ? "English" : "Vietnamese";
+    const base = createDefaultCoreTasteProfile({
+      ...input.structuredInput,
+      hardVetos: [
+        ...(input.structuredInput?.hardVetos || []),
+        ...(input.globalVetos || []),
+      ],
+    });
+
+    const parts: Array<ReturnType<typeof fileToAudioPart> | { text: string }> = [];
+    let totalSaved = 0;
+
+    const formatUserReason = (tags?: string[], note?: string) => {
+      const pieces: string[] = [];
+      if (tags && tags.length > 0) pieces.push(`Tags: ${tags.join(", ")}`);
+      if (note?.trim()) pieces.push(`Note: ${note.trim()}`);
+      return pieces.length > 0 ? ` | Reason: ${pieces.join(" — ")}` : "";
+    };
+
+    for (const item of input.likedAudios) {
+      const prep = await prepareAudioForAi(
+        item.audioPath,
+        item.meta.durationSec,
+        "onboarding",
+        input.signal
+      );
+      totalSaved += Math.max(0, prep.originalSec - prep.clippedSec);
+      parts.push({
+        text: `[LIKED] ${item.meta.title} (${item.meta.channel})${formatUserReason(item.tags, item.note)}`,
+      });
+      parts.push(fileToAudioPart(prep.aiAudioPath));
+    }
+
+    for (const item of input.dislikedAudios) {
+      const prep = await prepareAudioForAi(
+        item.audioPath,
+        item.meta.durationSec,
+        "onboarding",
+        input.signal
+      );
+      totalSaved += Math.max(0, prep.originalSec - prep.clippedSec);
+      parts.push({
+        text: `[DISLIKED] ${item.meta.title} (${item.meta.channel})${formatUserReason(item.tags, item.note)}`,
+      });
+      parts.push(fileToAudioPart(prep.aiAudioPath));
+    }
+
+    parts.push({
+      text: `Analyze the LIKED and DISLIKED audio clips above together with the user's explicit structured selections.
+USER STRUCTURED SELECTIONS:
+- Preferred Languages: ${base.languages.preferred.join(", ") || "Not specified"}
+- Priority Weights: Melody ${base.priorityWeights.melody}%, Beat ${base.priorityWeights.beat}%, Vocal ${base.priorityWeights.vocal}%, Lyric ${base.priorityWeights.lyric}%
+- Contexts: ${base.sonicProfile.contexts.join(", ") || "Not specified"} | Energy: ${base.sonicProfile.energyRange} | Hook: ${base.sonicProfile.hookSpeed}
+- Hard Vetos: ${base.hardVetos.join("; ") || "None"}
+- Soft Dislikes: ${base.softDislikes.join("; ") || "None"}
+- Seed Artists: ${base.seedEntities.artists.join(", ") || "None"}
+- Extra Notes: ${input.userNotes || "(None)"}
+
+Extract concrete sonic traits heard in the audio and return ONLY valid JSON:
+{
+  "productionStyle": string[],
+  "vocalPreference": string[],
+  "artists": string[],
+  "producers": string[],
+  "subgenres": string[],
+  "extraNotes": string[],
+  "lovedSummaries": [{ "title": string, "sonicSummary": string }],
+  "dislikedSummaries": [{ "title": string, "sonicSummary": string }],
+  "openQuestions": [{ "id": string, "dimension": "vocalBoundary"|"languages"|"sonicProfile"|"hardVetos", "question": string, "options": string[] }]
+}
+Write all text concisely in ${langText} (short tags <= 5 words; each sonicSummary <= 1 short sentence; max 5 items per array). Include 1-2 targeted openQuestions ONLY for genuine ambiguities not yet answered.`,
+    });
+
+    const role: GeminiRole = parts.length > 1 ? "audio" : "coach";
+    const response = await this.generateWithFailover(role, {
+      contents: [{ role: "user", parts }],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: ONBOARDING_STRUCTURED_SCHEMA,
+        temperature: 0.3,
+        maxOutputTokens: 3200,
+      },
+      signal: input.signal,
+      timeoutMs: parts.length > 1 ? 90_000 : 45_000,
+      audioSecondsSaved: totalSaved,
+    });
+
+    const parsed = parseJsonSafe<{
+      productionStyle?: string[];
+      vocalPreference?: string[];
+      artists?: string[];
+      producers?: string[];
+      subgenres?: string[];
+      extraNotes?: string[];
+      lovedSummaries?: Array<{ title: string; sonicSummary: string }>;
+      dislikedSummaries?: Array<{ title: string; sonicSummary: string }>;
+      openQuestions?: OpenTasteQuestion[];
+    }>(response.text || "{}", {});
+
+    const lovedAnchors: CalibrationAnchor[] = input.likedAudios.map((item, idx) => ({
+      videoId: item.meta.videoId,
+      title: item.meta.title,
+      channel: item.meta.channel,
+      reasons: item.tags || [],
+      sonicSummary: parsed.lovedSummaries?.[idx]?.sonicSummary || item.note || "",
+    }));
+
+    const dislikedAnchors: CalibrationAnchor[] = input.dislikedAudios.map((item, idx) => ({
+      videoId: item.meta.videoId,
+      title: item.meta.title,
+      channel: item.meta.channel,
+      reasons: item.tags || [],
+      sonicSummary: parsed.dislikedSummaries?.[idx]?.sonicSummary || item.note || "",
+    }));
+
+    const merged = createDefaultCoreTasteProfile({
+      ...base,
+      sonicProfile: {
+        ...base.sonicProfile,
+        productionStyle: [...base.sonicProfile.productionStyle, ...(parsed.productionStyle || [])],
+        vocalPreference: [...base.sonicProfile.vocalPreference, ...(parsed.vocalPreference || [])],
+        extraNotes: [
+          ...base.sonicProfile.extraNotes,
+          ...(parsed.extraNotes || []),
+          ...(input.userNotes?.trim() ? [input.userNotes.trim()] : []),
+        ],
+      },
+      seedEntities: {
+        artists: [...base.seedEntities.artists, ...(parsed.artists || [])],
+        producers: [...base.seedEntities.producers, ...(parsed.producers || [])],
+        subgenres: [...base.seedEntities.subgenres, ...(parsed.subgenres || [])],
+      },
+      calibrationAnchors: {
+        loved: lovedAnchors,
+        disliked: dislikedAnchors,
+      },
+      confidence: {
+        ...base.confidence,
+        openQuestions: Array.isArray(parsed.openQuestions)
+          ? parsed.openQuestions.filter((q) => q?.question && Array.isArray(q.options) && q.options.length >= 2).slice(0, 3)
+          : [],
+      },
+      changeLog: [
+        {
+          id: `chg_onboard_${Date.now()}`,
+          at: new Date().toISOString(),
+          source: "onboarding",
+          summary:
+            input.language === "en"
+              ? `Initial Taste DNA built from ${input.likedAudios.length} liked & ${input.dislikedAudios.length} disliked tracks`
+              : `Khởi tạo Hồ sơ gu từ ${input.likedAudios.length} bài thích & ${input.dislikedAudios.length} bài ghét`,
+          isMajor: false,
+          status: "applied",
+          patch: {},
+        },
+      ],
+    });
+
+    return recalculateConfidence(merged, input.language);
+  }
+
+  async synthesizeSignalsPatch(
+    input: SynthesizeSignalsPatchInput
+  ): Promise<SynthesizeSignalsPatchResult> {
+    const langText = input.language === "en" ? "English" : "Vietnamese";
+    const signalLines = input.signals
+      .slice(0, 10)
+      .map(
+        (s) =>
+          `- [${s.kind}] "${s.title}" (${s.channel}) | AI=${s.predictedScore ?? "?"}/10, User=${s.userScore ?? "?"}/10${
+            s.tags?.length ? ` | Tags: ${s.tags.join(", ")}` : ""
+          }${s.note ? ` | Note: "${s.note}"` : ""}${
+            typeof s.listenRatio === "number" ? ` | Listened: ${Math.round(s.listenRatio * 100)}%` : ""
+          }`
+      )
+      .join("\n");
+
+    const prompt = `You are refining a structured Music Taste DNA based on recent user listening & feedback signals.
+Do NOT rewrite the whole profile. Return ONLY incremental patch fields that reflect clear, consistent patterns.
+
+CURRENT PROFILE SUMMARY:
+- Languages Preferred: ${input.profile.languages.preferred.join(", ") || "None"}
+- Priority Weights: Melody ${input.profile.priorityWeights.melody}%, Beat ${input.profile.priorityWeights.beat}%, Vocal ${input.profile.priorityWeights.vocal}%, Lyric ${input.profile.priorityWeights.lyric}%
+- Production: ${input.profile.sonicProfile.productionStyle.join(", ") || "None"}
+- Vocals: ${input.profile.sonicProfile.vocalPreference.join(", ") || "None"}
+- Hard Vetos: ${input.profile.hardVetos.join("; ") || "None"}
+- Soft Dislikes: ${input.profile.softDislikes.join("; ") || "None"}
+- Seed Artists: ${input.profile.seedEntities.artists.join(", ") || "None"}
+
+RECENT SIGNALS (${input.signals.length}):
+${signalLines}
+
+Return ONLY valid JSON:
+{
+  "shouldUpdate": boolean,
+  "summary": string,
+  "patch": {
+    "addArtists"?: string[],
+    "addSubgenres"?: string[],
+    "addProductionStyles"?: string[],
+    "addVocalPreferences"?: string[],
+    "addSoftDislikes"?: string[],
+    "addHardVetos"?: string[],
+    "sonicNotesAdd"?: string[]
+  },
+  "newOpenQuestions"?: [{ "id": string, "dimension": string, "question": string, "options": string[] }]
+}
+Write "summary" and any question in ${langText}. Only add "addHardVetos" if user explicitly gave a very low score (<=3) or explicit veto reason.`;
+
+    const response = await this.generateWithFailover("scout", {
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      config: {
+        responseMimeType: "application/json",
+        temperature: 0.25,
+        maxOutputTokens: 1800,
+      },
+      signal: input.signal,
+      timeoutMs: 45_000,
+    });
+
+    const parsed = parseJsonSafe<{
+      shouldUpdate?: boolean;
+      summary?: string;
+      patch?: TasteProfilePatch;
+      newOpenQuestions?: OpenTasteQuestion[];
+    }>(response.text || "{}");
+
+    return {
+      shouldUpdate: Boolean(parsed.shouldUpdate),
+      summary: parsed.summary || "",
+      patch: parsed.patch || {},
+      newOpenQuestions: Array.isArray(parsed.newOpenQuestions)
+        ? parsed.newOpenQuestions.slice(0, 1)
+        : undefined,
+    };
   }
 
   async buildPlaylistDna(input: BuildPlaylistDnaInput): Promise<string> {

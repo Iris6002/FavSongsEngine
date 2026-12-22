@@ -1,6 +1,10 @@
 import type {
+  BehaviorSignal,
   ChatMessage,
+  CoreTasteProfile,
   Language,
+  OpenTasteQuestion,
+  TasteProfilePatch,
   TrackEvaluation,
   TrackRecord,
 } from "../../types.js";
@@ -10,6 +14,7 @@ export interface EvaluateAudioInput {
   audioPath: string;
   meta: MediaMeta;
   coreDna: string;
+  structuredCore?: CoreTasteProfile | null;
   vibeContent?: string;
   language: Language;
   signal?: AbortSignal;
@@ -17,6 +22,7 @@ export interface EvaluateAudioInput {
 
 export interface SearchQueriesInput {
   coreDna: string;
+  structuredCore?: CoreTasteProfile | null;
   vibeContent: string;
   userPrompt?: string;
   positiveAnchors?: string[];
@@ -38,8 +44,23 @@ export interface SynthesizeDnaInput {
   dislikedAudios: OnboardingReferenceAudio[];
   globalVetos?: string[];
   userNotes?: string;
+  structuredInput?: Partial<CoreTasteProfile>;
   language: Language;
   signal?: AbortSignal;
+}
+
+export interface SynthesizeSignalsPatchInput {
+  profile: CoreTasteProfile;
+  signals: BehaviorSignal[];
+  language: Language;
+  signal?: AbortSignal;
+}
+
+export interface SynthesizeSignalsPatchResult {
+  shouldUpdate: boolean;
+  summary: string;
+  patch: TasteProfilePatch;
+  newOpenQuestions?: OpenTasteQuestion[];
 }
 
 export interface EvolveDnaInput {
@@ -60,6 +81,7 @@ export interface EvolveDnaResult {
 export interface ChatInput {
   messages: ChatMessage[];
   coreDna: string;
+  structuredCore?: CoreTasteProfile | null;
   vibeContent?: string;
   recentHistory: TrackRecord[];
   language: Language;
@@ -102,6 +124,8 @@ export interface AIProvider {
   evaluateAudio(input: EvaluateAudioInput): Promise<TrackEvaluation>;
   generateSearchQueries(input: SearchQueriesInput): Promise<string[]>;
   synthesizeOnboardingDna(input: SynthesizeDnaInput): Promise<string>;
+  synthesizeStructuredOnboarding(input: SynthesizeDnaInput): Promise<CoreTasteProfile>;
+  synthesizeSignalsPatch(input: SynthesizeSignalsPatchInput): Promise<SynthesizeSignalsPatchResult>;
   buildPlaylistDna(input: BuildPlaylistDnaInput): Promise<string>;
   syncPlaylistToCoreDna(input: SyncPlaylistToCoreInput): Promise<SyncPlaylistToCoreResult>;
   evolveDnaFromRating(input: EvolveDnaInput): Promise<EvolveDnaResult>;

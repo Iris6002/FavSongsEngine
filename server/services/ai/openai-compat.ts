@@ -1,4 +1,5 @@
-import type { TrackEvaluation } from "../../types.js";
+import type { CoreTasteProfile, TrackEvaluation } from "../../types.js";
+import { createDefaultCoreTasteProfile, recalculateConfidence } from "../profile-v2.js";
 import { recordAiUsage } from "../usage.js";
 import type {
   AIProvider,
@@ -12,6 +13,8 @@ import type {
   SyncPlaylistToCoreInput,
   SyncPlaylistToCoreResult,
   SynthesizeDnaInput,
+  SynthesizeSignalsPatchInput,
+  SynthesizeSignalsPatchResult,
 } from "./types.js";
 
 function clipText(str: string, maxChars: number): string {
@@ -88,6 +91,46 @@ export class OpenAICompatProvider implements AIProvider {
     throw new Error(
       "Audio-based onboarding requires Gemini API. You can still paste an existing Taste DNA markdown profile directly."
     );
+  }
+
+  async synthesizeStructuredOnboarding(input: SynthesizeDnaInput): Promise<CoreTasteProfile> {
+    if (input.likedAudios.length > 0 || input.dislikedAudios.length > 0) {
+      throw new Error(
+        "Audio-based onboarding requires Gemini API. Remove audio tracks or switch to Gemini in Settings."
+      );
+    }
+    const profile = createDefaultCoreTasteProfile({
+      ...input.structuredInput,
+      hardVetos: [
+        ...(input.structuredInput?.hardVetos || []),
+        ...(input.globalVetos || []),
+      ],
+      sonicProfile: {
+        energyRange: input.structuredInput?.sonicProfile?.energyRange || "medium-high",
+        hookSpeed: input.structuredInput?.sonicProfile?.hookSpeed || "instant_5_10s",
+        productionStyle: input.structuredInput?.sonicProfile?.productionStyle || [],
+        vocalPreference: input.structuredInput?.sonicProfile?.vocalPreference || [],
+        contexts: input.structuredInput?.sonicProfile?.contexts || [],
+        extraNotes: input.userNotes?.trim() ? [input.userNotes.trim()] : [],
+      },
+    });
+    return recalculateConfidence(profile, input.language);
+  }
+
+  async synthesizeSignalsPatch(
+    input: SynthesizeSignalsPatchInput
+  ): Promise<SynthesizeSignalsPatchResult> {
+    const langText = input.language === "en" ? "English" : "Vietnamese";
+    const lines = input.signals
+      .slice(0, 8)
+      .map((s) => `- [${s.kind}] ${s.title} | user=${s.userScore ?? "?"} | tags=${(s.tags || []).join(",")}`)
+      .join("\n");
+    const raw = await this.complete(
+      `Refine structured Music Taste DNA from signals in ${langText}. Return JSON {"shouldUpdate": boolean, "summary": string, "patch": {}}.\nArtists: ${input.profile.seedEntities.artists.join(", ")}\nSignals:\n${lines}`,
+      true,
+      input.signal
+    );
+    return JSON.parse(raw) as SynthesizeSignalsPatchResult;
   }
 
   async buildPlaylistDna(input: BuildPlaylistDnaInput): Promise<string> {

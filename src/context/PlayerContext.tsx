@@ -80,8 +80,30 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const currentTrackRef = useRef<TrackRecord | null>(null);
   const queueRef = useRef<TrackRecord[]>([]);
+  const completedSignaledRef = useRef<Set<string>>(new Set());
   currentTrackRef.current = currentTrack;
   queueRef.current = queue;
+
+  const sendBehaviorSignal = (payload: {
+    kind: "listen_complete" | "early_skip";
+    track: TrackRecord;
+    listenRatio?: number;
+    listenedSec?: number;
+  }) => {
+    void fetch("/api/signals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: payload.kind,
+        videoId: payload.track.videoId,
+        title: payload.track.title,
+        channel: payload.track.channel,
+        predictedScore: payload.track.evaluation?.predictedScore,
+        listenRatio: payload.listenRatio,
+        listenedSec: payload.listenedSec,
+      }),
+    }).catch(() => {});
+  };
 
   const ensureAudioGraph = () => {
     const audio = audioRef.current;
@@ -110,7 +132,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     audio.volume = volume;
     audioRef.current = audio;
 
-    const onTime = () => setCurrentTime(audio.currentTime || 0);
+    const onTime = () => {
+      const t = audio.currentTime || 0;
+      setCurrentTime(t);
+      const cur = currentTrackRef.current;
+      const dur = audio.duration || cur?.durationSec || 0;
+      if (
+        cur &&
+        dur >= 45 &&
+        t / dur >= 0.7 &&
+        !completedSignaledRef.current.has(cur.videoId)
+      ) {
+        completedSignaledRef.current.add(cur.videoId);
+        sendBehaviorSignal({
+          kind: "listen_complete",
+          track: cur,
+          listenRatio: Math.min(1, t / dur),
+          listenedSec: Math.round(t),
+        });
+      }
+    };
     const onMeta = () => {
       setDuration(audio.duration || 0);
       if (pendingSeekRef.current !== null) {
@@ -165,6 +206,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const isSame = currentTrackRef.current?.videoId === track.videoId;
     if (!isSame) {
+      const prev = currentTrackRef.current;
+      const playedSec = audio.currentTime || 0;
+      const prevDur = audio.duration || prev?.durationSec || 0;
+      if (
+        prev &&
+        prevDur > 60 &&
+        playedSec >= 3 &&
+        playedSec <= 15 &&
+        !completedSignaledRef.current.has(prev.videoId)
+      ) {
+        sendBehaviorSignal({
+          kind: "early_skip",
+          track: prev,
+          listenRatio: playedSec / prevDur,
+          listenedSec: Math.round(playedSec),
+        });
+      }
       setCurrentTrack(track);
       pendingSeekRef.current = typeof seekSec === "number" ? seekSec : null;
       audio.src = `/api/audio/${track.videoId}`;
