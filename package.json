@@ -7,6 +7,14 @@
   "type": "module",
   "main": "dist-electron/main.cjs",
   "description": "Local open-source AI music taste filter & curator that actually listens to YouTube audio using your own API key.",
+  "homepage": "https://github.com/Iris6002/FavSongsEngine#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Iris6002/FavSongsEngine.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Iris6002/FavSongsEngine/issues"
+  },
   "scripts": {
     "dev": "concurrently -k -n api,web \"tsx watch server/index.ts\" \"vite\"",
     "build": "vite build",

@@ -123,7 +123,6 @@ export interface AIProvider {
   readonly supportsAudio: boolean;
   evaluateAudio(input: EvaluateAudioInput): Promise<TrackEvaluation>;
   generateSearchQueries(input: SearchQueriesInput): Promise<string[]>;
-  synthesizeOnboardingDna(input: SynthesizeDnaInput): Promise<string>;
   synthesizeStructuredOnboarding(input: SynthesizeDnaInput): Promise<CoreTasteProfile>;
   synthesizeSignalsPatch(input: SynthesizeSignalsPatchInput): Promise<SynthesizeSignalsPatchResult>;
   buildPlaylistDna(input: BuildPlaylistDnaInput): Promise<string>;

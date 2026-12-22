@@ -1,8 +1,18 @@
 # FavSongsEngine
 
-**FavSongsEngine** là ứng dụng nghe và lọc nhạc YouTube bằng AI chạy trực tiếp trên máy tính của bạn. Thay vì chỉ đọc tên bài hát, AI sẽ **nghe trực tiếp âm thanh thật** để hiểu gu nhạc của bạn, chấm điểm từng bài, loại bỏ các bài làm tuột mood và gom thành Playlist riêng để mang đi nghe trên điện thoại.
+**FavSongsEngine** là ứng dụng lọc và tìm nhạc YouTube bằng AI chạy cục bộ hoàn toàn trên máy tính của bạn (BYOK — dùng chính Gemini API Key miễn phí của bạn, không có máy chủ trung gian). Thay vì chỉ đọc tên bài hát hay thể loại, AI sẽ **nghe trực tiếp âm thanh thật** để hiểu gu nhạc của bạn, chấm điểm từng bài, loại bỏ các bài làm tuột mood và gom thành Playlist riêng để mang đi nghe trên điện thoại.
 
-> **Lần đầu mở ứng dụng**, FavSongsEngine sẽ tự hiện **hướng dẫn tương tác trực quan khoanh vùng từng khu vực quan trọng** (cách gắn API Key, thiết lập gu, tạo Playlist, công thức viết prompt tìm nhạc hiệu quả, chấm điểm nuôi gu và phím nghe thử). Bạn có thể xem lại bất kỳ lúc nào qua nút **`Hướng dẫn`** ở góc dưới bên trái.
+> **Lần đầu mở ứng dụng**, FavSongsEngine sẽ hiện **hướng dẫn tương tác trực quan khoanh vùng từng khu vực quan trọng**. Bạn có thể xem lại bất kỳ lúc nào qua nút **`Hướng dẫn`** ở góc dưới bên trái.
+
+---
+
+## Tính năng chính (`v0.3.0`)
+
+- **Thiết lập gu bài bản qua Wizard 3 bước:** Chọn ngôn ngữ nhạc ưu tiên, trọng số chấm điểm (`Melody / Beat / Vocal / Lyric`), bối cảnh nghe, **Hard Veto** (loại thẳng) vs **Soft Dislike** (trừ nhẹ), và bài mẫu thích/ghét (hỗ trợ cả dán link YouTube lẫn **gõ tên bài hát/nghệ sĩ để tìm nhanh 1 chạm**).
+- **Hồ sơ gu trực quan (Visual DNA) & tự học dần:** Xem/sửa gu gốc dạng thẻ trực quan kèm thanh **`% Độ hiểu gu`**, thẻ câu hỏi 1 chạm lấp vùng AI chưa rõ, ghi nhận hành vi nghe cục bộ (lưu bài, nghe hết, tua sớm) để tinh chỉnh gu theo từng đợt — có **Lịch sử thay đổi + Hoàn tác 1 chạm** và hỏi duyệt trước khi sửa Hard Veto.
+- **Tách bạch Gu gốc & Gu từng Playlist:** Giữ chất lượng nền & Cổng Phủ Quyết từ gu gốc, nhưng mỗi Playlist có thể có vibe/thể loại riêng biệt (Đi đường, Chill tối, Tập trung, Workout...).
+- **Tìm nhạc & Đánh giá hàng loạt bằng âm thanh thật:** AI nghe trực tiếp đoạn nổi bật (64kbps stereo), phân tích theo từng mốc thời gian để bạn bấm nhảy thẳng vào đoạn hay nhất.
+- **Trình phát tích hợp + Vinyl Widget:** Nghe thử ngay trong app (âm lượng mặc định `10%` tự nhớ), mở thẳng Playlist sang YouTube hoặc xuất file `.m3u`.
 
 ---
 
@@ -20,13 +30,13 @@
 
 ## Tải về & Cài đặt (không cần biết lập trình)
 
-Bấm vào trang **[Tải bản Beta mới nhất (Releases)](https://github.com/Iris6002/FavSongsEngine/releases)**, kéo xuống mục **Assets** của bản mới nhất ở trên cùng và tải đúng file cho máy của bạn:
+Bấm vào trang **[Tải bản mới nhất (Releases)](https://github.com/Iris6002/FavSongsEngine/releases)**, kéo xuống mục **Assets** của bản mới nhất ở trên cùng và tải đúng file cho máy của bạn:
 
 ### 1. Máy Windows (Windows 10 / 11)
-1. Tải file có đuôi **`.exe`** (ví dụ `FavSongsEngine Setup 0.2.0.exe`) rồi nhấp đúp để cài đặt như phần mềm bình thường.
+1. Tải file có đuôi **`.exe`** (ví dụ `FavSongsEngine Setup 0.3.0.exe`) rồi nhấp đúp để cài đặt như phần mềm bình thường.
    - *Nếu Windows hiện cảnh báo "Windows protected your PC":* bấm **`More info`** → bấm **`Run anyway`**.
 2. Cài thêm bộ hỗ trợ tải nhạc từ YouTube (chỉ làm **1 lần duy nhất**):
-   - Bấm nút **Start** (biểu tượng Windows) → gõ **`PowerShell`** → nhấn **Enter**.
+   - Bấm nút **Start** → gõ **`PowerShell`** → nhấn **Enter**.
    - Dán dòng dưới đây vào rồi nhấn **Enter**, đợi chạy xong:
      ```powershell
      winget install yt-dlp.yt-dlp Gyan.FFmpeg
@@ -34,7 +44,7 @@ Bấm vào trang **[Tải bản Beta mới nhất (Releases)](https://github.com
 3. Mở **FavSongsEngine** từ màn hình chính (Desktop).
 
 ### 2. Máy Mac (macOS — chip M1 / M2 / M3 / M4)
-1. Tải file có đuôi **`.dmg`** (ví dụ `FavSongsEngine-0.2.0-arm64.dmg`), nhấp đúp để mở rồi kéo **`FavSongsEngine`** vào thư mục **Applications**.
+1. Tải file có đuôi **`.dmg`** (ví dụ `FavSongsEngine-0.3.0-arm64.dmg`), nhấp đúp để mở rồi kéo **`FavSongsEngine`** vào thư mục **Applications**.
 2. Cài thêm bộ hỗ trợ tải nhạc từ YouTube (chỉ làm **1 lần duy nhất**):
    - Nhấn **`Cmd + Space`** → gõ **`Terminal`** → nhấn **Enter**.
    - Dán dòng dưới đây vào rồi nhấn **Enter**, đợi chạy xong:
@@ -56,7 +66,7 @@ Bấm vào trang **[Tải bản Beta mới nhất (Releases)](https://github.com
 
 ## Lấy chìa khoá AI miễn phí (Gemini API Key)
 
-1. Vào trang [Google AI Studio](https://aistudio.google.com/apikey) và đăng nhập bằng Gmail.
+1. Vào trang [Google AI Studio](https://aistudio.google.com/apikey) và đăng nhập bằng Gmail (hoặc bấm trực tiếp nút **`Lấy API Key miễn phí`** trong mục **Cài đặt** của app).
 2. Bấm nút **`Create API key`** → bấm **`Copy`**.
 3. Mở **FavSongsEngine** → chọn mục **`Cài đặt`** ở cột bên trái → dán đoạn mã vào ô **`Gemini API Key`** → bấm **`Lưu cài đặt`**.
 4. Hệ thống sẽ **tự động chọn model tối ưu** cho từng tính năng và **tự chuyển sang model dự phòng** khi server bận — bạn không cần tự cấu hình model.
@@ -64,7 +74,7 @@ Bấm vào trang **[Tải bản Beta mới nhất (Releases)](https://github.com
 ---
 
 ## Riêng tư & Bảo mật
-Toàn bộ API Key, hồ sơ gu nhạc, playlist và lịch sử nghe đều chỉ lưu cục bộ ngay trên máy tính của bạn — không gửi lên bất kỳ máy chủ trung gian nào.
+Toàn bộ API Key, hồ sơ gu nhạc, playlist, tín hiệu nghe và lịch sử đều chỉ lưu cục bộ ngay trên máy tính của bạn — không có máy chủ trung gian, không đăng ký tài khoản, không thu thập dữ liệu.
 
 ---
 
@@ -82,6 +92,9 @@ npm run dev
 
 # Hoặc build & chạy ứng dụng Desktop (Electron)
 npm run desktop
+
+# Kiểm tra TypeScript
+npm run typecheck
 ```
 
 ---

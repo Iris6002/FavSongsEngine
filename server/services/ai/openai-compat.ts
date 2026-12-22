@@ -87,12 +87,6 @@ export class OpenAICompatProvider implements AIProvider {
     );
   }
 
-  async synthesizeOnboardingDna(_input: SynthesizeDnaInput): Promise<string> {
-    throw new Error(
-      "Audio-based onboarding requires Gemini API. You can still paste an existing Taste DNA markdown profile directly."
-    );
-  }
-
   async synthesizeStructuredOnboarding(input: SynthesizeDnaInput): Promise<CoreTasteProfile> {
     if (input.likedAudios.length > 0 || input.dislikedAudios.length > 0) {
       throw new Error(
