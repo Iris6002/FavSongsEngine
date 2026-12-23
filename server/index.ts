@@ -4,7 +4,9 @@ import fs from "node:fs";
 import type { Server } from "node:http";
 import path from "node:path";
 import { apiRouter } from "./routes/api.js";
+import { checkDependencies } from "./services/media.js";
 import { initStorage } from "./services/storage.js";
+import { ensureManagedTools } from "./services/tools.js";
 
 export interface RunningServer {
   port: number;
@@ -17,6 +19,16 @@ export async function startServer(
   customDistDir?: string
 ): Promise<RunningServer> {
   initStorage();
+
+  // Auto-install missing yt-dlp / ffmpeg in the background if neither bundled nor on PATH
+  void checkDependencies().then((deps) => {
+    if (!deps.ytDlp.available || !deps.ffmpeg.available) {
+      void ensureManagedTools({
+        installYtDlp: !deps.ytDlp.available,
+        installFfmpeg: !deps.ffmpeg.available,
+      });
+    }
+  });
 
   const app = express();
   app.use(cors());

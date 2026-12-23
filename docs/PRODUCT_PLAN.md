@@ -64,7 +64,7 @@ Mọi công việc tiếp theo được thực hiện theo đúng thứ tự ưu
 - [x] Nút **"Lấy API Key miễn phí"** ngay trong Cài đặt (mở đúng ngôn ngữ app `?hl=vi|en`).
 - [x] Màn hình Tạo gu chia từng bài kèm thẻ chọn nhanh 1 chạm + Veto + nhắc nhẹ khi quên chọn lý do.
 - [x] Khóa tiến trình nặng (chỉ chạy 1 việc mỗi lúc, nút Dừng toàn cục ở Sidebar, kiểm tra đủ Key & công cụ trước khi chạy).
-- [ ] **Cải thiện thêm cho người phổ thông:** Rà soát trải nghiệm cài đặt `yt-dlp` / `ffmpeg` trên Windows & macOS (hướng dẫn 1 chạm hoặc tự chẩn đoán lỗi phổ biến như YouTube 429 / cookies rõ ràng nhất có thể).
+- [x] **Cải thiện thêm cho người phổ thông:** Tích hợp sẵn `yt-dlp` và `ffmpeg` ngay trong bộ cài Windows / macOS / Linux (không cần Terminal/PowerShell/`brew`/`winget`), kèm tự động cài khi thiếu và nút cập nhật `yt-dlp` 1 chạm trong Cài đặt.
 
 ### Giai đoạn 3 — Độ bóng bẩy UI/UX & Kiểm thử thực tế Mac + Windows *(Ưu tiên số 3)*
 - [x] Âm lượng mặc định 10% tự lưu, Vinyl Widget mặc định tắt, hiển thị phiên bản góc trái (`vX.Y.Z`).

@@ -9,7 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ActivityPulseIcon, RefreshSpinIcon } from "../components/AnimatedIcons";
+import { ActivityPulseIcon, DownloadPulseIcon, RefreshSpinIcon } from "../components/AnimatedIcons";
 import { ScrambleText } from "../components/ScrambleText";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { t } from "../i18n";
@@ -47,6 +47,9 @@ export function SettingsView({
   const [hoverUsage, setHoverUsage] = useState(false);
   const [hoverRecheck, setHoverRecheck] = useState(false);
   const [recheckingTools, setRecheckingTools] = useState(false);
+  const [hoverInstallTools, setHoverInstallTools] = useState(false);
+  const [installingTools, setInstallingTools] = useState(false);
+  const [toolsMessage, setToolsMessage] = useState("");
 
   useEffect(() => {
     void (async () => {
@@ -90,6 +93,58 @@ export function SettingsView({
     } finally {
       setTimeout(() => setRecheckingTools(false), 400);
     }
+  };
+
+  const handleInstallOrUpdateTools = async () => {
+    if (installingTools || status?.toolsInstalling) return;
+    setInstallingTools(true);
+    setToolsMessage("");
+    try {
+      const missingAny = !status?.ytDlp.available || !status?.ffmpeg.available;
+      const res = await fetch("/api/system/tools/install", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          forceUpdateYtDlp: true,
+          forceUpdateFfmpeg: !status?.ffmpeg.available,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        installed?: string[];
+        errors?: string[];
+      };
+      await Promise.resolve(onUpdated());
+      if (data.ok) {
+        setToolsMessage(
+          language === "vi"
+            ? missingAny
+              ? "Đã tự động cài đặt công cụ thành công!"
+              : "Đã cập nhật yt-dlp lên bản mới nhất!"
+            : missingAny
+            ? "Audio tools installed automatically!"
+            : "Updated yt-dlp to the latest version!"
+        );
+      } else {
+        setToolsMessage(
+          data.errors?.[0] ||
+            (language === "vi"
+              ? "Không thể tải tự động. Kiểm tra kết nối mạng rồi thử lại."
+              : "Auto-install failed. Check your network and try again.")
+        );
+      }
+    } catch (err) {
+      setToolsMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInstallingTools(false);
+    }
+  };
+
+  const formatToolSource = (source?: "managed" | "bundled" | "system") => {
+    if (source === "bundled") return language === "vi" ? "Tích hợp sẵn" : "Built-in";
+    if (source === "managed") return language === "vi" ? "Tự cập nhật" : "Managed";
+    if (source === "system") return language === "vi" ? "Hệ thống" : "System";
+    return "";
   };
 
   const handleChangeCookiesBrowser = async (browser: CookiesBrowser) => {
@@ -314,33 +369,79 @@ export function SettingsView({
             <h3 className="text-sm font-semibold text-[var(--text-primary)]">
               <ScrambleText text={L.toolsStatusTitle} />
             </h3>
-            <button
-              onClick={() => void handleRecheckTools()}
-              disabled={recheckingTools}
-              onMouseEnter={() => setHoverRecheck(true)}
-              onMouseLeave={() => setHoverRecheck(false)}
-              className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition hover:text-[var(--text-primary)] disabled:opacity-60"
-            >
-              <RefreshSpinIcon
-                hovered={hoverRecheck || recheckingTools}
-                className="h-3 w-3"
-              />
-              <span>{language === "vi" ? "Kiểm tra lại" : "Recheck"}</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => void handleInstallOrUpdateTools()}
+                disabled={installingTools || Boolean(status?.toolsInstalling)}
+                onMouseEnter={() => setHoverInstallTools(true)}
+                onMouseLeave={() => setHoverInstallTools(false)}
+                className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)] disabled:opacity-60"
+              >
+                <DownloadPulseIcon
+                  hovered={hoverInstallTools || installingTools || Boolean(status?.toolsInstalling)}
+                  className="h-3 w-3"
+                />
+                <span>
+                  {installingTools || status?.toolsInstalling
+                    ? language === "vi"
+                      ? "Đang tải..."
+                      : "Installing..."
+                    : !status?.ytDlp.available || !status?.ffmpeg.available
+                    ? language === "vi"
+                      ? "Tự cài đặt"
+                      : "Auto-install"
+                    : language === "vi"
+                    ? "Cập nhật yt-dlp"
+                    : "Update yt-dlp"}
+                </span>
+              </button>
+              <button
+                onClick={() => void handleRecheckTools()}
+                disabled={recheckingTools}
+                onMouseEnter={() => setHoverRecheck(true)}
+                onMouseLeave={() => setHoverRecheck(false)}
+                className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition hover:text-[var(--text-primary)] disabled:opacity-60"
+              >
+                <RefreshSpinIcon
+                  hovered={hoverRecheck || recheckingTools}
+                  className="h-3 w-3"
+                />
+                <span>{language === "vi" ? "Kiểm tra lại" : "Recheck"}</span>
+              </button>
+            </div>
           </div>
           <div className="mt-3 space-y-2 text-xs">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[var(--text-muted)]">yt-dlp</span>
               <span className={status?.ytDlp.available ? "text-[#4E8B6E]" : "text-[#D94848]"}>
-                {status?.ytDlp.available ? `OK (${status.ytDlp.version})` : "Missing"}
+                {status?.ytDlp.available
+                  ? `OK (${status.ytDlp.version}${
+                      status.ytDlp.source ? ` · ${formatToolSource(status.ytDlp.source)}` : ""
+                    })`
+                  : status?.toolsInstalling
+                  ? language === "vi"
+                    ? "Đang tự động cài..."
+                    : "Installing..."
+                  : "Missing"}
               </span>
             </div>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[var(--text-muted)]">ffmpeg</span>
               <span className={status?.ffmpeg.available ? "text-[#4E8B6E]" : "text-[#D94848]"}>
-                {status?.ffmpeg.available ? "OK" : "Missing"}
+                {status?.ffmpeg.available
+                  ? `OK${status.ffmpeg.source ? ` (${formatToolSource(status.ffmpeg.source)})` : ""}`
+                  : status?.toolsInstalling
+                  ? language === "vi"
+                    ? "Đang tự động cài..."
+                    : "Installing..."
+                  : "Missing"}
               </span>
             </div>
+            {(toolsMessage || status?.toolsInstallError) && (
+              <p className="rounded-lg bg-[var(--bg-muted)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)]">
+                {toolsMessage || status?.toolsInstallError}
+              </p>
+            )}
             <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5">
               <span className="text-[var(--text-muted)]">YouTube Cookies</span>
               <select

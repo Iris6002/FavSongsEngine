@@ -398,6 +398,9 @@ app.whenReady().then(async () => {
     ? path.join(app.getPath("userData"), "user-data")
     : path.resolve(process.cwd(), "user-data");
   process.env.FAVSONGS_USER_DATA_DIR = userDataDirPath;
+  process.env.FAVSONGS_BUNDLED_BIN_DIR = app.isPackaged
+    ? path.join(process.resourcesPath, "bin")
+    : path.resolve(process.cwd(), "build-bins");
 
   const serverEntry = pathToFileURL(
     path.join(__dirname, "../dist-server/index.js")

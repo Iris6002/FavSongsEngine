@@ -4,6 +4,12 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { Request, Response } from "express";
 import { getCacheDir, getConfig } from "./storage.js";
+import {
+  getBundledBinDir,
+  getManagedBinDir,
+  resolveToolBinary,
+  type ToolSource,
+} from "./tools.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_CACHED_FILES = 30;
@@ -46,8 +52,11 @@ function discoverWindowsWingetPackageBins(localAppData: string): string[] {
 }
 
 function ensureToolPath() {
+  const managedAndBundled = [getManagedBinDir(), getBundledBinDir()].filter((p) =>
+    Boolean(p) && fs.existsSync(p)
+  );
   if (process.platform === "darwin" || process.platform === "linux") {
-    const extra = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+    const extra = [...managedAndBundled, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
     const current = (process.env.PATH || "").split(":").filter(Boolean);
     for (const p of extra) {
       if (!current.includes(p)) current.unshift(p);
@@ -57,6 +66,7 @@ function ensureToolPath() {
     const localAppData = process.env.LOCALAPPDATA || "";
     const userProfile = process.env.USERPROFILE || "";
     const extra = [
+      ...managedAndBundled,
       localAppData ? path.join(localAppData, "Microsoft", "WinGet", "Links") : "",
       ...discoverWindowsWingetPackageBins(localAppData),
       userProfile ? path.join(userProfile, "scoop", "shims") : "",
@@ -83,19 +93,24 @@ export interface MediaMeta {
 }
 
 export interface DependencyStatus {
-  ytDlp: { available: boolean; version?: string };
-  ffmpeg: { available: boolean; version?: string };
+  ytDlp: { available: boolean; version?: string; source?: ToolSource };
+  ffmpeg: { available: boolean; version?: string; source?: ToolSource };
 }
 
 export async function checkDependencies(): Promise<DependencyStatus> {
   ensureToolPath();
-  const timeout = process.platform === "win32" ? 20000 : 8000;
-  const checkOne = async (bin: string, arg: string) => {
+  // Bundled standalone yt-dlp (PyInstaller) can take 15-20s on first cold launch
+  const timeout = 25000;
+  const checkOne = async (tool: "yt-dlp" | "ffmpeg", arg: string) => {
+    const resolved = resolveToolBinary(tool);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const { stdout } = await execFileAsync(bin, [arg], { timeout, windowsHide: true });
+        const { stdout } = await execFileAsync(resolved.command, [arg], {
+          timeout,
+          windowsHide: true,
+        });
         const firstLine = stdout.split("\n")[0]?.trim();
-        return { available: true, version: firstLine };
+        return { available: true, version: firstLine, source: resolved.source };
       } catch {
         // Retry once in case of Windows PyInstaller / Defender cold-start timeout
       }
@@ -141,16 +156,18 @@ async function execYtDlpWithCookieFallback(
   buildArgs: (cookieArgs: string[]) => string[],
   options: { timeout: number; maxBuffer?: number; signal?: AbortSignal }
 ): Promise<{ stdout: string; stderr: string }> {
+  ensureToolPath();
+  const ytDlpBin = resolveToolBinary("yt-dlp").command;
   const cookieArgs = getYtDlpCookieArgs();
   const opts = { ...options, windowsHide: true };
   try {
-    return await execFileAsync("yt-dlp", buildArgs(cookieArgs), opts);
+    return await execFileAsync(ytDlpBin, buildArgs(cookieArgs), opts);
   } catch (err) {
     if (options.signal?.aborted) {
       throw err;
     }
     if (cookieArgs.length > 0 && isCookiePermissionError(err)) {
-      return await execFileAsync("yt-dlp", buildArgs([]), opts);
+      return await execFileAsync(ytDlpBin, buildArgs([]), opts);
     }
     throw err;
   }
@@ -434,11 +451,17 @@ export async function downloadAudio(
   }
 
   let stdout = "";
+  const resolvedFfmpeg = resolveToolBinary("ffmpeg");
+  const ffmpegLocationArgs =
+    resolvedFfmpeg.source !== "system"
+      ? ["--ffmpeg-location", path.dirname(resolvedFfmpeg.command)]
+      : [];
   try {
     const res = await execYtDlpWithCookieFallback(
       (cookieArgs) => [
         "--no-playlist",
         ...cookieArgs,
+        ...ffmpegLocationArgs,
         "-x",
         "--audio-format",
         "mp3",
@@ -531,7 +554,8 @@ export async function prepareAudioForAi(
     // 64kbps stereo 44.1kHz: preserves beat/drop/vocal clarity with ZERO extra Gemini tokens
     args.push("-ac", "2", "-ar", "44100", "-b:a", "64k", aiAudioPath);
 
-    await execFileAsync("ffmpeg", args, {
+    const ffmpegBin = resolveToolBinary("ffmpeg").command;
+    await execFileAsync(ffmpegBin, args, {
       timeout: 45000,
       maxBuffer: 5 * 1024 * 1024,
       windowsHide: true,

@@ -13,6 +13,7 @@ import {
   searchYouTube,
   streamAudio,
 } from "../services/media.js";
+import { ensureManagedTools, getToolInstallState } from "../services/tools.js";
 import {
   applyProbingAnswer,
   applyProfilePatch,
@@ -154,9 +155,12 @@ apiRouter.get("/system/status", async (_req, res) => {
   const deps = await checkDependencies();
   const config = getConfig();
   const dna = getCoreDna();
+  const toolInstall = getToolInstallState();
   res.json({
     ytDlp: deps.ytDlp,
     ffmpeg: deps.ffmpeg,
+    toolsInstalling: toolInstall.installing,
+    toolsInstallError: toolInstall.lastError,
     apiConfigured: isApiConfigured(config),
     provider: config.provider,
     providerSupportsAudio: config.provider === "gemini",
@@ -166,6 +170,30 @@ apiRouter.get("/system/status", async (_req, res) => {
     usage: getUsageSnapshot(getGeminiCooldowns()),
     activeJob: activeHeavyJob ? { kind: activeHeavyJob.kind } : null,
   });
+});
+
+apiRouter.post("/system/tools/install", async (req, res) => {
+  try {
+    const body = (req.body || {}) as { forceUpdateYtDlp?: boolean; forceUpdateFfmpeg?: boolean };
+    const before = await checkDependencies();
+    const installYtDlp = Boolean(body.forceUpdateYtDlp) || !before.ytDlp.available;
+    const installFfmpeg = Boolean(body.forceUpdateFfmpeg) || !before.ffmpeg.available;
+
+    const result = await ensureManagedTools({ installYtDlp, installFfmpeg });
+    const after = await checkDependencies();
+    res.json({
+      ok: result.errors.length === 0 && after.ytDlp.available && after.ffmpeg.available,
+      installed: result.installed,
+      errors: result.errors,
+      ytDlp: after.ytDlp,
+      ffmpeg: after.ffmpeg,
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      errors: [err instanceof Error ? err.message : String(err)],
+    });
+  }
 });
 
 apiRouter.post("/usage/reset", (_req, res) => {

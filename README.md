@@ -6,7 +6,9 @@
 
 ---
 
-## Tính năng chính (`v0.3.0`)
+## Tính năng chính (`v0.4.0`)
+
+- **Cài đặt 1 bước như app bình thường:** `yt-dlp` và `ffmpeg` được **tích hợp sẵn ngay bên trong ứng dụng** — không cần mở Terminal, PowerShell, không cần cài `brew` hay `winget`, có nút **Cập nhật yt-dlp 1 chạm** ngay trong Cài đặt.
 
 - **Thiết lập gu bài bản qua Wizard 3 bước:** Chọn ngôn ngữ nhạc ưu tiên, trọng số chấm điểm (`Melody / Beat / Vocal / Lyric`), bối cảnh nghe, **Hard Veto** (loại thẳng) vs **Soft Dislike** (trừ nhẹ), và bài mẫu thích/ghét (hỗ trợ cả dán link YouTube lẫn **gõ tên bài hát/nghệ sĩ để tìm nhanh 1 chạm**).
 - **Hồ sơ gu trực quan (Visual DNA) & tự học dần:** Xem/sửa gu gốc dạng thẻ trực quan kèm thanh **`% Độ hiểu gu`**, thẻ câu hỏi 1 chạm lấp vùng AI chưa rõ, ghi nhận hành vi nghe cục bộ (lưu bài, nghe hết, tua sớm) để tinh chỉnh gu theo từng đợt — có **Lịch sử thay đổi + Hoàn tác 1 chạm** và hỏi duyệt trước khi sửa Hard Veto.
@@ -28,39 +30,23 @@
 
 ---
 
-## Tải về & Cài đặt (không cần biết lập trình)
+## Tải về & Cài đặt (không cần biết lập trình — không cần mở Terminal)
 
-Bấm vào trang **[Tải bản mới nhất (Releases)](https://github.com/Iris6002/FavSongsEngine/releases)**, kéo xuống mục **Assets** của bản mới nhất ở trên cùng và tải đúng file cho máy của bạn:
+Toàn bộ công cụ âm thanh (`yt-dlp` & `ffmpeg`) đã được **tích hợp sẵn bên trong app**. Bạn chỉ cần vào trang **[Tải bản mới nhất (Releases)](https://github.com/Iris6002/FavSongsEngine/releases)**, kéo xuống mục **Assets** và tải đúng file cho máy của bạn:
 
 ### 1. Máy Windows (Windows 10 / 11)
-1. Tải file có đuôi **`.exe`** (ví dụ `FavSongsEngine Setup 0.3.0.exe`) rồi nhấp đúp để cài đặt như phần mềm bình thường.
+1. Tải file có đuôi **`.exe`** (ví dụ `FavSongsEngine Setup 0.4.0.exe`) rồi nhấp đúp để cài đặt như phần mềm bình thường.
    - *Nếu Windows hiện cảnh báo "Windows protected your PC":* bấm **`More info`** → bấm **`Run anyway`**.
-2. Cài thêm bộ hỗ trợ tải nhạc từ YouTube (chỉ làm **1 lần duy nhất**):
-   - Bấm nút **Start** → gõ **`PowerShell`** → nhấn **Enter**.
-   - Dán dòng dưới đây vào rồi nhấn **Enter**, đợi chạy xong:
-     ```powershell
-     winget install yt-dlp.yt-dlp Gyan.FFmpeg
-     ```
-3. Mở **FavSongsEngine** từ màn hình chính (Desktop).
+2. Mở **FavSongsEngine** từ màn hình chính (Desktop) và dùng ngay!
 
 ### 2. Máy Mac (macOS — chip M1 / M2 / M3 / M4)
-1. Tải file có đuôi **`.dmg`** (ví dụ `FavSongsEngine-0.3.0-arm64.dmg`), nhấp đúp để mở rồi kéo **`FavSongsEngine`** vào thư mục **Applications**.
-2. Cài thêm bộ hỗ trợ tải nhạc từ YouTube (chỉ làm **1 lần duy nhất**):
-   - Nhấn **`Cmd + Space`** → gõ **`Terminal`** → nhấn **Enter**.
-   - Dán dòng dưới đây vào rồi nhấn **Enter**, đợi chạy xong:
-     ```bash
-     brew install yt-dlp ffmpeg
-     ```
-3. Mở **`FavSongsEngine`** trong **Applications**.
+1. Tải file có đuôi **`.dmg`** (ví dụ `FavSongsEngine-0.4.0-arm64.dmg`), nhấp đúp để mở rồi kéo **`FavSongsEngine`** vào thư mục **Applications**.
+2. Mở **`FavSongsEngine`** trong **Applications** và dùng ngay!
    - *Nếu Mac báo không mở được vì tải từ mạng:* bấm **chuột phải** vào `FavSongsEngine` → chọn **`Open`** → bấm **`Open`** một lần nữa.
 
 ### 3. Máy Linux (Ubuntu / Debian / Fedora / Arch)
 1. Tải file có đuôi **`.AppImage`** ở trang [Releases](https://github.com/Iris6002/FavSongsEngine/releases).
-2. Bấm chuột phải vào file → **Properties → Permissions → Allow executing file as program**, rồi nhấp đúp để mở.
-3. Cài bộ hỗ trợ âm thanh (chỉ làm **1 lần duy nhất**):
-   ```bash
-   sudo apt install -y yt-dlp ffmpeg
-   ```
+2. Bấm chuột phải vào file → **Properties → Permissions → Allow executing file as program**, rồi nhấp đúp để mở và dùng ngay!
 
 ---
 

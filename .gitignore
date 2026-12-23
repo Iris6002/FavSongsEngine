@@ -12,3 +12,4 @@ user-data/
 *.key
 cookies.txt
 promo/
+build-bins/

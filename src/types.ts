@@ -209,9 +209,13 @@ export interface ActiveJobState {
   playlistName?: string;
 }
 
+export type ToolSource = "managed" | "bundled" | "system";
+
 export interface SystemStatus {
-  ytDlp: { available: boolean; version?: string };
-  ffmpeg: { available: boolean; version?: string };
+  ytDlp: { available: boolean; version?: string; source?: ToolSource };
+  ffmpeg: { available: boolean; version?: string; source?: ToolSource };
+  toolsInstalling?: boolean;
+  toolsInstallError?: string;
   apiConfigured: boolean;
   provider: "gemini" | "openai_compat";
   providerSupportsAudio: boolean;

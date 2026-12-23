@@ -52,17 +52,14 @@ jobs:
           name: "FavSongsEngine ${{ github.ref_name }} (Windows, macOS & Linux)"
           prerelease: true
           body: |
-            Bản Beta dùng thử của **FavSongsEngine** — ứng dụng AI nghe trực tiếp âm thanh thật từ YouTube để hiểu gu nhạc và tạo Playlist riêng.
+            Bản phát hành **FavSongsEngine ${{ github.ref_name }}** — ứng dụng AI nghe trực tiếp âm thanh thật từ YouTube để hiểu gu nhạc và tạo Playlist riêng.
+
+            > **Mới ở bản này:** Đã **tích hợp sẵn `yt-dlp` & `ffmpeg` ngay bên trong ứng dụng** — không cần mở Terminal, PowerShell, `brew` hay `winget` nữa! Chỉ cần tải app về mở lên dùng luôn, kèm nút **Cập nhật yt-dlp 1 chạm** trong Cài đặt.
 
             ### Tải đúng file cho máy của bạn ở mục Assets bên dưới:
             - **Windows (10 / 11):** Tải file **`.exe`** → nhấp đúp để cài như phần mềm bình thường *(nếu Windows hiện cảnh báo xanh, bấm **More info** → **Run anyway**)*.
             - **macOS (M1 / M2 / M3 / M4):** Tải file **`.dmg`** → mở lên và kéo **FavSongsEngine** vào **Applications** *(nếu Mac báo chưa xác minh: chuột phải vào app → **Open**)*.
             - **Linux:** Tải file **`.AppImage`** → cấp quyền chạy (`chmod +x`) rồi nhấp đúp mở.
-
-            ### Cài bộ hỗ trợ tải âm thanh (làm 1 lần duy nhất)
-            - **Windows:** Mở PowerShell (hoặc Terminal) và chạy: `winget install yt-dlp.yt-dlp Gyan.FFmpeg`
-            - **macOS:** Nhấn `Cmd + Space` → gõ `Terminal` → Enter → chạy: `brew install yt-dlp ffmpeg`
-            - **Linux (Ubuntu/Debian):** `sudo apt install -y yt-dlp ffmpeg`
 
             ### Bắt đầu dùng trong 1 phút
             Lần đầu mở app sẽ có **hướng dẫn tương tác từng bước** ngay bên trong ứng dụng. Bạn chỉ cần lấy **Gemini API Key** miễn phí tại https://aistudio.google.com/apikey rồi dán vào mục **Cài đặt**!

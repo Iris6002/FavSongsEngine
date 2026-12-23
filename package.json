@@ -1,6 +1,6 @@
 {
   "name": "fav-songs-engine",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "author": "Iris6002",
   "license": "MIT",
   "private": true,
@@ -23,10 +23,11 @@
     "build:all": "npm run build && npm run build:server && npm run build:electron",
     "start": "tsx server/index.ts",
     "desktop": "npm run build:all && electron .",
-    "package:mac": "npm run build:all && electron-builder --mac dir",
-    "package:dmg": "npm run build:all && electron-builder --mac dmg",
-    "package:win": "npm run build:all && electron-builder --win nsis",
-    "package:linux": "npm run build:all && electron-builder --linux AppImage",
+    "prepare:bins": "node scripts/fetch-bins.mjs",
+    "package:mac": "npm run prepare:bins && npm run build:all && electron-builder --mac dir",
+    "package:dmg": "npm run prepare:bins && npm run build:all && electron-builder --mac dmg",
+    "package:win": "npm run prepare:bins && npm run build:all && electron-builder --win nsis",
+    "package:linux": "npm run prepare:bins && npm run build:all && electron-builder --linux AppImage",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -64,6 +65,15 @@
       "dist-server/**/*",
       "dist-electron/**/*",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build-bins",
+        "to": "bin",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
     "mac": {
       "target": [
