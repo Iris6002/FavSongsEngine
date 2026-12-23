@@ -446,7 +446,7 @@ export function ChatProfileView({
                   </div>
                 ))}
               </div>
-              <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="grid grid-cols-3 gap-2 pt-1">
                 <select
                   value={structured.sonicProfile.energyRange}
                   onChange={(e) =>
@@ -458,13 +458,31 @@ export function ChatProfileView({
                       },
                     })
                   }
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
                 >
-                  <option value="low">{language === "vi" ? "Năng lượng: Nhẹ" : "Energy: Low"}</option>
-                  <option value="medium">{language === "vi" ? "Năng lượng: Vừa" : "Energy: Medium"}</option>
-                  <option value="medium-high">{language === "vi" ? "Năng lượng: Vừa-Cao" : "Energy: Med-High"}</option>
-                  <option value="high">{language === "vi" ? "Năng lượng: Cao" : "Energy: High"}</option>
-                  <option value="varied">{language === "vi" ? "Năng lượng: Linh hoạt" : "Energy: Varied"}</option>
+                  <option value="low">{language === "vi" ? "Nhịp: Chậm/Chill" : "Tempo: Chill"}</option>
+                  <option value="medium">{language === "vi" ? "Nhịp: Vừa" : "Tempo: Medium"}</option>
+                  <option value="medium-high">{language === "vi" ? "Nhịp: Vừa-Sôi" : "Tempo: Med-High"}</option>
+                  <option value="high">{language === "vi" ? "Nhịp: Sôi động" : "Tempo: High"}</option>
+                  <option value="varied">{language === "vi" ? "Nhịp: Linh hoạt" : "Tempo: Varied"}</option>
+                </select>
+                <select
+                  value={structured.sonicProfile.vocalGender || "any"}
+                  onChange={(e) =>
+                    setStructured({
+                      ...structured,
+                      sonicProfile: {
+                        ...structured.sonicProfile,
+                        vocalGender: e.target.value as CoreTasteProfile["sonicProfile"]["vocalGender"],
+                      },
+                    })
+                  }
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
+                >
+                  <option value="any">{language === "vi" ? "Giọng: Bất kỳ" : "Vocal: Any"}</option>
+                  <option value="female">{language === "vi" ? "Giọng: Nữ" : "Vocal: Female"}</option>
+                  <option value="male">{language === "vi" ? "Giọng: Nam" : "Vocal: Male"}</option>
+                  <option value="duet">{language === "vi" ? "Giọng: Song ca" : "Vocal: Duet"}</option>
                 </select>
                 <select
                   value={structured.explorationAppetite}
@@ -474,19 +492,60 @@ export function ChatProfileView({
                       explorationAppetite: e.target.value as ExplorationAppetite,
                     })
                   }
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
                 >
                   <option value="safe">{language === "vi" ? "Khám phá: An toàn" : "Explore: Safe"}</option>
                   <option value="balanced">{language === "vi" ? "Khám phá: Cân bằng" : "Explore: Balanced"}</option>
-                  <option value="adventurous">{language === "vi" ? "Khám phá: Táo bạo" : "Explore: Adventurous"}</option>
+                  <option value="adventurous">{language === "vi" ? "Khám phá: Mới lạ" : "Explore: Adventurous"}</option>
                 </select>
+              </div>
+              <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
+                <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  {language === "vi" ? "Thể loại cốt lõi" : "Core Genres"}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {[
+                    "Pop / Ballad",
+                    "R&B / Soul",
+                    "Indie / Alternative",
+                    "Melodic Rap / Hip-hop",
+                    "Electronic / UK Garage / House",
+                    "Lo-fi / Chill",
+                    "Acoustic / Folk",
+                    "Rock / Pop-Rock",
+                    "Remix sạch / Club",
+                  ].map((genre) => {
+                    const active = (structured.sonicProfile.coreGenres || []).includes(genre);
+                    return (
+                      <button
+                        key={genre}
+                        type="button"
+                        onClick={() => {
+                          const cur = structured.sonicProfile.coreGenres || [];
+                          const next = active ? cur.filter((g) => g !== genre) : [...cur, genre];
+                          setStructured({
+                            ...structured,
+                            sonicProfile: { ...structured.sonicProfile, coreGenres: next },
+                          });
+                        }}
+                        className={`rounded-full border px-2 py-0.5 text-[11px] transition ${
+                          active
+                            ? "border-[#4E8B6E] bg-[#4E8B6E]/15 font-medium text-[#3B7358] dark:text-[#6EB593]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {genre}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
-            {/* Preferred Languages */}
-            <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/40 p-3.5">
+            {/* Music Scenes / Origins + Strict Region Lock */}
+            <div className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/40 p-3.5">
               <div className="text-xs font-semibold text-[var(--text-primary)]">
-                {language === "vi" ? "Ngôn ngữ ưu tiên" : "Preferred Languages"}
+                {language === "vi" ? "Cảnh nhạc / Xuất xứ & Khóa vùng" : "Music Scenes & Region Lock"}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {structured.languages.preferred.map((lang) => (
@@ -512,6 +571,50 @@ export function ChatProfileView({
                   </span>
                 ))}
               </div>
+              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 text-[11px]">
+                <label className="flex cursor-pointer items-center gap-2 text-[var(--text-primary)] select-none">
+                  <input
+                    type="checkbox"
+                    checked={structured.languages.strictLanguageLock !== false}
+                    onChange={(e) =>
+                      setStructured({
+                        ...structured,
+                        languages: {
+                          ...structured.languages,
+                          strictLanguageLock: e.target.checked,
+                        },
+                      })
+                    }
+                    className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+                  />
+                  <span>
+                    {language === "vi"
+                      ? "Khóa cứng vùng đã chọn (chặn nhạc ngoài vùng)"
+                      : "Strict region lock (block off-scene tracks)"}
+                  </span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-[var(--text-secondary)] select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(structured.languages.allowLocalArtistsInEnglish)}
+                    onChange={(e) =>
+                      setStructured({
+                        ...structured,
+                        languages: {
+                          ...structured.languages,
+                          allowLocalArtistsInEnglish: e.target.checked,
+                        },
+                      })
+                    }
+                    className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+                  />
+                  <span>
+                    {language === "vi"
+                      ? "Chấp nhận nghệ sĩ Việt hát tiếng Anh"
+                      : "Allow Vietnamese artists singing in English"}
+                  </span>
+                </label>
+              </div>
               <div className="flex gap-1.5">
                 <input
                   type="text"
@@ -532,7 +635,7 @@ export function ChatProfileView({
                       );
                     }
                   }}
-                  placeholder={language === "vi" ? "Thêm ngôn ngữ..." : "Add language..."}
+                  placeholder={language === "vi" ? "Thêm cảnh nhạc (VD: Nhạc Việt, US-UK)..." : "Add music scene..."}
                   className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-primary)] focus:outline-none"
                 />
                 <button

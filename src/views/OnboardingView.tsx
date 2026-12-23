@@ -31,6 +31,7 @@ import type {
   PriorityWeights,
   SystemStatus,
   UsageSnapshot,
+  VocalGenderPreference,
 } from "../types";
 
 interface OnboardingTrackRow {
@@ -50,29 +51,41 @@ interface SearchCandidate {
   thumbnail: string;
 }
 
-const LANGUAGE_OPTIONS = [
-  { id: "V-Pop", vi: "Nhạc Việt (V-Pop)", en: "Vietnamese (V-Pop)" },
-  { id: "US-UK", vi: "Âu Mỹ (US-UK)", en: "English (US-UK)" },
-  { id: "K-Pop", vi: "K-Pop", en: "K-Pop" },
-  { id: "J-Pop", vi: "J-Pop / Anime", en: "J-Pop / Anime" },
-  { id: "C-Pop", vi: "C-Pop / Hoa Ngữ", en: "C-Pop" },
+const MUSIC_SCENE_OPTIONS = [
+  { id: "Nhạc Việt", vi: "Nhạc Việt (V-Pop / Indie / Rap / R&B / Remix)", en: "Vietnamese (V-Pop / Indie / Rap / R&B)" },
+  { id: "US-UK", vi: "Âu Mỹ (US-UK)", en: "US-UK (English)" },
+  { id: "K-Pop", vi: "Hàn Quốc (K-Pop / K-R&B)", en: "Korean (K-Pop / K-R&B)" },
+  { id: "J-Pop", vi: "Nhật Bản (J-Pop / City Pop)", en: "Japanese (J-Pop / City Pop)" },
+  { id: "C-Pop", vi: "Hoa Ngữ (C-Pop)", en: "Chinese (C-Pop)" },
   { id: "Instrumental", vi: "Không lời / Lo-fi", en: "Instrumental / Lo-fi" },
 ];
 
-const CONTEXT_OPTIONS = [
-  { id: "commute", vi: "Đi đường / Lái xe", en: "Commute / Driving" },
-  { id: "focus", vi: "Làm việc / Tập trung", en: "Work / Focus" },
-  { id: "chill", vi: "Chill tối / Thư giãn", en: "Late-night Chill" },
-  { id: "workout", vi: "Tập luyện / Năng lượng", en: "Workout / Hype" },
-  { id: "emotional", vi: "Sâu lắng / Tâm trạng", en: "Emotional / Deep" },
+const CORE_GENRE_OPTIONS = [
+  { id: "Pop / Ballad", vi: "Pop / Ballad", en: "Pop / Ballad" },
+  { id: "R&B / Soul", vi: "R&B / Soul", en: "R&B / Soul" },
+  { id: "Indie / Alternative", vi: "Indie / Alternative", en: "Indie / Alternative" },
+  { id: "Melodic Rap / Hip-hop", vi: "Melodic Rap / Hip-hop", en: "Melodic Rap / Hip-hop" },
+  { id: "Electronic / UK Garage / House", vi: "Electronic / UK Garage / House", en: "Electronic / UK Garage / House" },
+  { id: "Lo-fi / Chill", vi: "Lo-fi / Chill", en: "Lo-fi / Chill" },
+  { id: "Acoustic / Folk", vi: "Acoustic / Folk", en: "Acoustic / Folk" },
+  { id: "Rock / Pop-Rock", vi: "Rock / Pop-Rock", en: "Rock / Pop-Rock" },
+  { id: "Remix sạch / Club", vi: "Remix sạch / Club", en: "Clean Remix / Club" },
+];
+
+const ERA_OPTIONS = [
+  { id: "2020s", vi: "Mới / Hiện đại (2020s)", en: "Modern (2020s)" },
+  { id: "2010s", vi: "Thập niên 2010s", en: "2010s" },
+  { id: "90s-2000s", vi: "Hoài niệm (90s–2000s)", en: "Nostalgic (90s–2000s)" },
+  { id: "any_era", vi: "Không giới hạn thời đại", en: "Any era" },
 ];
 
 const VOCAL_OPTIONS = [
-  { id: "smooth_vocal", vi: "Giọng êm / Dễ nghe", en: "Smooth / Easy vocal" },
+  { id: "smooth_vocal", vi: "Giọng êm ấm / Dễ nghe", en: "Warm / Smooth vocal" },
+  { id: "airy_vocal", vi: "Giọng bay bổng / Ma mị", en: "Airy / Dreamy vocal" },
+  { id: "powerful_vocal", vi: "Giọng nội lực / Giàu cảm xúc", en: "Powerful / Emotional vocal" },
   { id: "melodic_rap", vi: "Chấp nhận Melodic Rap", en: "Open to Melodic Rap" },
   { id: "no_rap", vi: "Hát thuần (không rap)", en: "Pure singing (no rap)" },
   { id: "clean_mix", vi: "Mix sạch / Ít hiệu ứng", en: "Clean mix / Minimal FX" },
-  { id: "instrumental_ok", vi: "Thích cả nhạc không lời", en: "Enjoy instrumental" },
 ];
 
 const PRIORITY_PRESETS: Array<{
@@ -175,17 +188,23 @@ export function OnboardingView({
   const [stage, setStage] = useState<"form" | "sucking" | "vortex" | "reveal">("form");
   const [revealedDna, setRevealedDna] = useState("");
 
-  // Step 1: Core Axes
-  const [preferredLanguages, setPreferredLanguages] = useState<string[]>(["V-Pop", "US-UK"]);
+  // Step 1: Core Musical Axes (Scene/Origin, Strict Lock, Genres, Era, Tempo, Vocal)
+  const [preferredLanguages, setPreferredLanguages] = useState<string[]>(() => [
+    language === "vi" ? "Nhạc Việt" : "US-UK",
+  ]);
+  const [strictLanguageLock, setStrictLanguageLock] = useState(true);
+  const [allowLocalArtistsInEnglish, setAllowLocalArtistsInEnglish] = useState(true);
+  const [coreGenres, setCoreGenres] = useState<string[]>([]);
+  const [eras, setEras] = useState<string[]>(["2020s"]);
   const [priorityWeights, setPriorityWeights] = useState<PriorityWeights>({
     melody: 35,
     beat: 30,
     vocal: 25,
     lyric: 10,
   });
-  const [contexts, setContexts] = useState<string[]>([]);
   const [energyRange, setEnergyRange] = useState<"low" | "medium" | "medium-high" | "high" | "varied">("medium-high");
   const [hookSpeed, setHookSpeed] = useState<"instant_5_10s" | "moderate_15_25s" | "slow_build_ok">("instant_5_10s");
+  const [vocalGender, setVocalGender] = useState<VocalGenderPreference>("any");
   const [vocalPrefs, setVocalPrefs] = useState<string[]>([]);
   const [explorationAppetite, setExplorationAppetite] = useState<ExplorationAppetite>("balanced");
 
@@ -229,7 +248,7 @@ export function OnboardingView({
 
   const hasAnyUserContext =
     preferredLanguages.length > 0 ||
-    contexts.length > 0 ||
+    coreGenres.length > 0 ||
     vocalPrefs.length > 0 ||
     validLikedRows.some((r) => r.tags.length > 0 || r.note.trim().length > 0) ||
     validDislikedRows.some((r) => r.tags.length > 0 || r.note.trim().length > 0) ||
@@ -387,19 +406,25 @@ export function OnboardingView({
     }
     setShowEmptyContextNudge(false);
 
+    const hasVietnameseScene = preferredLanguages.some((s) => /việt|viet|v-pop/i.test(s));
     const structuredInput: Partial<CoreTasteProfile> = {
       languages: {
         preferred: preferredLanguages,
         openTo: [],
         avoid: [],
+        strictLanguageLock,
+        allowLocalArtistsInEnglish: hasVietnameseScene ? allowLocalArtistsInEnglish : false,
       },
       priorityWeights,
       sonicProfile: {
         energyRange,
         hookSpeed,
+        coreGenres,
+        eras,
+        vocalGender,
         productionStyle: [],
         vocalPreference: vocalPrefs,
-        contexts,
+        contexts: [],
         extraNotes: [],
       },
       explorationAppetite,
@@ -408,7 +433,7 @@ export function OnboardingView({
       seedEntities: {
         artists: seedArtists,
         producers: [],
-        subgenres: [],
+        subgenres: coreGenres,
       },
     };
 
@@ -923,13 +948,15 @@ export function OnboardingView({
 
           {wizardStep === 1 && (
             <div className="animate-view-enter space-y-5">
-              {/* Preferred Languages */}
-              <div className="space-y-2">
+              {/* 1. Music Scenes / Origins + Strict Region Lock */}
+              <div className="space-y-2.5">
                 <label className="block text-xs font-semibold text-[var(--text-primary)]">
-                  {language === "vi" ? "1. Ngôn ngữ nhạc bạn hay nghe" : "1. Preferred music languages"}
+                  {language === "vi"
+                    ? "1. Cảnh nhạc / Xuất xứ bạn nghe (chọn đúng vùng muốn AI tìm)"
+                    : "1. Music Scenes & Origins"}
                 </label>
                 <div className="flex flex-wrap gap-1.5">
-                  {LANGUAGE_OPTIONS.map((opt) => {
+                  {MUSIC_SCENE_OPTIONS.map((opt) => {
                     const selected = preferredLanguages.includes(opt.id);
                     return (
                       <button
@@ -947,16 +974,101 @@ export function OnboardingView({
                     );
                   })}
                 </div>
+                <div className="flex flex-wrap gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 px-3 py-2 text-xs">
+                  <label className="flex cursor-pointer items-center gap-2 text-[var(--text-primary)] select-none">
+                    <input
+                      type="checkbox"
+                      checked={strictLanguageLock}
+                      onChange={(e) => setStrictLanguageLock(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+                    />
+                    <span>
+                      {language === "vi"
+                        ? "Khóa cứng vùng đã chọn (loại thẳng nhạc ngoài vùng như Ấn Độ / quốc tế lạ)"
+                        : "Strict region lock (reject tracks outside selected scenes)"}
+                    </span>
+                  </label>
+                  {preferredLanguages.some((s) => /việt|viet|v-pop/i.test(s)) && (
+                    <label className="flex cursor-pointer items-center gap-2 text-[var(--text-secondary)] select-none">
+                      <input
+                        type="checkbox"
+                        checked={allowLocalArtistsInEnglish}
+                        onChange={(e) => setAllowLocalArtistsInEnglish(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+                      />
+                      <span>
+                        {language === "vi"
+                          ? "Chấp nhận nghệ sĩ Việt hát tiếng Anh"
+                          : "Allow Vietnamese artists singing in English"}
+                      </span>
+                    </label>
+                  )}
+                </div>
               </div>
 
-              {/* Priority Weights */}
+              {/* 2. Core Genres & Era */}
+              <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-[var(--text-primary)]">
+                    {language === "vi"
+                      ? "2. Thể loại / Màu âm thanh cốt lõi (chọn 1–4 thể loại)"
+                      : "2. Core Genres & Sound"}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CORE_GENRE_OPTIONS.map((opt) => {
+                      const selected = coreGenres.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => toggleChip(setCoreGenres, opt.id)}
+                          className={`btn-tactile rounded-full border px-3 py-1 text-xs transition ${
+                            selected
+                              ? "border-[#4E8B6E] bg-[#4E8B6E]/15 font-medium text-[#3B7358] dark:text-[#6EB593]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {language === "vi" ? opt.vi : opt.en}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold text-[var(--text-secondary)]">
+                    {language === "vi" ? "Thời đại nhạc ưu tiên" : "Preferred Era"}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ERA_OPTIONS.map((opt) => {
+                      const selected = eras.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => toggleChip(setEras, opt.id)}
+                          className={`btn-tactile rounded-full border px-2.5 py-1 text-[11px] transition ${
+                            selected
+                              ? "border-[var(--accent)] bg-[var(--accent)]/15 font-medium text-[var(--accent)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {language === "vi" ? opt.vi : opt.en}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Priority Weights */}
               <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
                     <SlidersTuneIcon hovered={false} className="h-3.5 w-3.5 text-[var(--accent)]" />
                     {language === "vi"
-                      ? "2. Khi nghe một bài hát, bạn ưu tiên yếu tố nào?"
-                      : "2. What matters most to you in a song?"}
+                      ? "3. Khi nghe một bài hát, bạn ưu tiên yếu tố nào?"
+                      : "3. What matters most to you in a song?"}
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -1001,48 +1113,22 @@ export function OnboardingView({
                 </div>
               </div>
 
-              {/* Listening Contexts & Vocal Style */}
-              <div className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
-                <label className="block text-xs font-semibold text-[var(--text-primary)]">
-                  {language === "vi" ? "3. Bối cảnh hay nghe nhất" : "3. Usual listening contexts"}
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {CONTEXT_OPTIONS.map((opt) => {
-                    const label = language === "vi" ? opt.vi : opt.en;
-                    const selected = contexts.includes(label);
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => toggleChip(setContexts, label)}
-                        className={`btn-tactile rounded-full border px-3 py-1 text-xs transition ${
-                          selected
-                            ? "border-[#4E8B6E] bg-[#4E8B6E]/15 font-medium text-[#3B7358] dark:text-[#6EB593]"
-                            : "border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid gap-3 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-3">
+              {/* 4. Tempo, Hook, Vocal Gender & Style */}
+              <div className="grid gap-3 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
-                    {language === "vi" ? "Năng lượng" : "Energy"}
+                    {language === "vi" ? "Nhịp độ / Năng lượng" : "Tempo / Energy"}
                   </label>
                   <select
                     value={energyRange}
                     onChange={(e) => setEnergyRange(e.target.value as typeof energyRange)}
                     className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-2 text-xs text-[var(--text-primary)] focus:outline-none"
                   >
-                    <option value="low">{language === "vi" ? "Nhẹ nhàng / Chill" : "Low / Chill"}</option>
-                    <option value="medium">{language === "vi" ? "Vừa phải" : "Medium"}</option>
-                    <option value="medium-high">{language === "vi" ? "Nhịp độ vừa-cao" : "Medium-High"}</option>
-                    <option value="high">{language === "vi" ? "Bùng nổ / High" : "High / Hype"}</option>
-                    <option value="varied">{language === "vi" ? "Linh hoạt theo mood" : "Varied"}</option>
+                    <option value="low">{language === "vi" ? "Chậm rãi / Chill" : "Low / Chill"}</option>
+                    <option value="medium">{language === "vi" ? "Vừa nhịp" : "Medium"}</option>
+                    <option value="medium-high">{language === "vi" ? "Vừa–Sôi động" : "Medium-High"}</option>
+                    <option value="high">{language === "vi" ? "Sôi động / High" : "High / Hype"}</option>
+                    <option value="varied">{language === "vi" ? "Linh hoạt" : "Varied"}</option>
                   </select>
                 </div>
                 <div>
@@ -1057,6 +1143,21 @@ export function OnboardingView({
                     <option value="instant_5_10s">{language === "vi" ? "Cuốn ngay 5-10s đầu" : "Instant 5-10s hook"}</option>
                     <option value="moderate_15_25s">{language === "vi" ? "Vừa (15-25s)" : "Moderate (15-25s)"}</option>
                     <option value="slow_build_ok">{language === "vi" ? "Intro chậm vẫn ổn" : "Slow build ok"}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                    {language === "vi" ? "Giới tính giọng" : "Vocal Gender"}
+                  </label>
+                  <select
+                    value={vocalGender}
+                    onChange={(e) => setVocalGender(e.target.value as VocalGenderPreference)}
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-2 text-xs text-[var(--text-primary)] focus:outline-none"
+                  >
+                    <option value="any">{language === "vi" ? "Không quan trọng" : "Any"}</option>
+                    <option value="female">{language === "vi" ? "Ưu tiên giọng Nữ" : "Female vocals"}</option>
+                    <option value="male">{language === "vi" ? "Ưu tiên giọng Nam" : "Male vocals"}</option>
+                    <option value="duet">{language === "vi" ? "Song ca / Nhóm" : "Duet / Group"}</option>
                   </select>
                 </div>
                 <div>
@@ -1077,7 +1178,7 @@ export function OnboardingView({
 
               <div className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
                 <label className="block text-xs font-semibold text-[var(--text-primary)]">
-                  {language === "vi" ? "4. Gu giọng hát & phối khí" : "4. Vocal & production preferences"}
+                  {language === "vi" ? "4. Màu giọng hát & cách xử lý rap/mix" : "4. Vocal character & mix style"}
                 </label>
                 <div className="flex flex-wrap gap-1.5">
                   {VOCAL_OPTIONS.map((opt) => {

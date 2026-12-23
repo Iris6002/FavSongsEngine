@@ -18,6 +18,7 @@ import type {
   EvaluateAudioInput,
   EvolveDnaInput,
   EvolveDnaResult,
+  RankCandidatesInput,
   SearchQueriesInput,
   SyncPlaylistToCoreInput,
   SyncPlaylistToCoreResult,
@@ -142,9 +143,9 @@ export const GEMINI_ROLE_CHAINS: Record<GeminiRole, string[]> = {
     "gemini-3.7-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
     "gemini-3-flash-preview",
     "gemini-2.5-flash",
-    "gemini-3.5-flash-lite",
     "gemini-2.5-flash-lite",
   ],
   coach: [
@@ -152,18 +153,19 @@ export const GEMINI_ROLE_CHAINS: Record<GeminiRole, string[]> = {
     "gemini-3.7-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
     "gemini-3-flash-preview",
     "gemini-2.5-flash",
-    "gemini-3.5-flash-lite",
   ],
   scout: [
+    "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
     "gemini-3.7-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash",
-    "gemini-2.5-flash",
-    "gemini-3.5-flash-lite",
+    "gemini-3-flash-preview",
     "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
   ],
 };
 
@@ -221,6 +223,17 @@ const QUERIES_RESPONSE_SCHEMA = {
     },
   },
   required: ["queries"],
+};
+
+const RANK_CANDIDATES_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    rankedIndices: {
+      type: Type.ARRAY,
+      items: { type: Type.INTEGER },
+    },
+  },
+  required: ["rankedIndices"],
 };
 
 const ONBOARDING_STRUCTURED_SCHEMA = {
@@ -286,6 +299,88 @@ const ONBOARDING_STRUCTURED_SCHEMA = {
 
 const deadModels = new Set<string>();
 const cooldownUntil = new Map<string, number>();
+
+interface DiscoveredChainsEntry {
+  expiresAt: number;
+  chains: Record<GeminiRole, string[]>;
+}
+
+const discoveredChainsByKey = new Map<string, DiscoveredChainsEntry>();
+const discoveryInFlightByKey = new Map<string, Promise<Record<GeminiRole, string[]> | null>>();
+const MODEL_DISCOVERY_TTL_MS = 30 * 60_000;
+
+function parseGeminiVersionScore(modelId: string): number {
+  const m = modelId.match(/^gemini-(\d+)(?:\.(\d+))?/i);
+  if (!m) return 0;
+  const major = Number(m[1]) || 0;
+  const minor = Number(m[2]) || 0;
+  return major * 100 + minor;
+}
+
+function isCandidateFlashModel(modelId: string): boolean {
+  const id = modelId.toLowerCase();
+  if (!id.startsWith("gemini-")) return false;
+  if (!id.includes("flash")) return false;
+  if (
+    id.includes("image") ||
+    id.includes("tts") ||
+    id.includes("live") ||
+    id.includes("native-audio") ||
+    id.includes("robotics") ||
+    id.includes("computer-use") ||
+    id.includes("embedding") ||
+    id.includes("thinking") ||
+    id.includes("exp")
+  ) {
+    return false;
+  }
+  const versionScore = parseGeminiVersionScore(id);
+  return versionScore >= 205; // 2.5+ only
+}
+
+function buildRoleChainsFromAvailable(availableIds: string[]): Record<GeminiRole, string[]> | null {
+  const unique = Array.from(new Set(availableIds.filter(isCandidateFlashModel)));
+  if (unique.length === 0) return null;
+
+  const sortModels = (preferLite: boolean) =>
+    [...unique].sort((a, b) => {
+      const va = parseGeminiVersionScore(a);
+      const vb = parseGeminiVersionScore(b);
+      if (va !== vb) return vb - va;
+
+      const aLite = a.includes("lite") ? 1 : 0;
+      const bLite = b.includes("lite") ? 1 : 0;
+      if (aLite !== bLite) {
+        return preferLite ? bLite - aLite : aLite - bLite;
+      }
+
+      const aPreview = a.includes("preview") ? 1 : 0;
+      const bPreview = b.includes("preview") ? 1 : 0;
+      if (aPreview !== bPreview) return aPreview - bPreview;
+
+      const aDated = /-\d{2}-\d{4}$|-\d{3}$/.test(a) ? 1 : 0;
+      const bDated = /-\d{2}-\d{4}$|-\d{3}$/.test(b) ? 1 : 0;
+      if (aDated !== bDated) return aDated - bDated;
+
+      return a.localeCompare(b);
+    });
+
+  const primary = sortModels(false);
+  const fast = sortModels(true);
+  return {
+    audio: primary,
+    coach: primary,
+    scout: fast,
+  };
+}
+
+function isThinkingConfigError(msg: string): boolean {
+  const lower = msg.toLowerCase();
+  return (
+    (lower.includes("400") || lower.includes("invalid_argument")) &&
+    (lower.includes("thinking") || lower.includes("thinkingbudget") || lower.includes("thinking_config"))
+  );
+}
 
 export function getGeminiCooldowns(): Map<string, number> {
   const now = Date.now();
@@ -416,9 +511,62 @@ export class GeminiProvider implements AIProvider {
   readonly name = "Gemini";
   readonly supportsAudio = true;
   private client: GoogleGenAI;
+  private keyHash: string;
 
   constructor(apiKey: string, _model?: string) {
     this.client = new GoogleGenAI({ apiKey });
+    this.keyHash = `${apiKey.slice(0, 8)}:${apiKey.slice(-4)}`;
+  }
+
+  private async resolveRoleChain(role: GeminiRole, signal?: AbortSignal): Promise<string[]> {
+    const cached = discoveredChainsByKey.get(this.keyHash);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.chains[role];
+    }
+
+    let pending = discoveryInFlightByKey.get(this.keyHash);
+    if (!pending) {
+      pending = (async (): Promise<Record<GeminiRole, string[]> | null> => {
+        try {
+          const found: string[] = [];
+          const listTask = (async () => {
+            const pager = await this.client.models.list({ config: { pageSize: 100 } });
+            for await (const m of pager) {
+              const rawName = (m.name || "").replace(/^models\//i, "").trim();
+              if (!rawName) continue;
+              const actions = m.supportedActions;
+              if (
+                Array.isArray(actions) &&
+                actions.length > 0 &&
+                !actions.includes("generateContent")
+              ) {
+                continue;
+              }
+              found.push(rawName);
+              if (found.length >= 150) break;
+            }
+          })();
+          await runWithTimeoutAndAbort(listTask, 6_000, signal);
+          const chains = buildRoleChainsFromAvailable(found);
+          if (chains) {
+            discoveredChainsByKey.set(this.keyHash, {
+              expiresAt: Date.now() + MODEL_DISCOVERY_TTL_MS,
+              chains,
+            });
+            return chains;
+          }
+        } catch {
+          // Non-fatal: fall back cleanly to static GEMINI_ROLE_CHAINS
+        }
+        return null;
+      })().finally(() => {
+        discoveryInFlightByKey.delete(this.keyHash);
+      });
+      discoveryInFlightByKey.set(this.keyHash, pending);
+    }
+
+    const discovered = await pending;
+    return discovered ? discovered[role] : GEMINI_ROLE_CHAINS[role];
   }
 
   private async generateWithFailover(
@@ -431,7 +579,7 @@ export class GeminiProvider implements AIProvider {
       audioSecondsSaved?: number;
     }
   ) {
-    const chain = GEMINI_ROLE_CHAINS[role];
+    const chain = await this.resolveRoleChain(role, params.signal);
     const now = Date.now();
     const healthy = chain.filter(
       (m) => !deadModels.has(m) && (cooldownUntil.get(m) || 0) <= now
@@ -452,15 +600,34 @@ export class GeminiProvider implements AIProvider {
       }
       const model = candidates[i];
       try {
-        const res = await runWithTimeoutAndAbort(
-          this.client.models.generateContent({
-            model,
-            contents: params.contents,
-            config: params.config,
-          }),
-          timeoutMs,
-          params.signal
-        );
+        let res;
+        try {
+          res = await runWithTimeoutAndAbort(
+            this.client.models.generateContent({
+              model,
+              contents: params.contents,
+              config: params.config,
+            }),
+            timeoutMs,
+            params.signal
+          );
+        } catch (innerErr) {
+          const innerMsg = innerErr instanceof Error ? innerErr.message : String(innerErr);
+          if (params.config?.thinkingConfig && isThinkingConfigError(innerMsg)) {
+            const { thinkingConfig: _drop, ...fallbackConfig } = params.config;
+            res = await runWithTimeoutAndAbort(
+              this.client.models.generateContent({
+                model,
+                contents: params.contents,
+                config: fallbackConfig,
+              }),
+              timeoutMs,
+              params.signal
+            );
+          } else {
+            throw innerErr;
+          }
+        }
         cooldownUntil.delete(model);
         const meta = res.usageMetadata;
         recordAiUsage({
@@ -563,11 +730,23 @@ export class GeminiProvider implements AIProvider {
 
     const hasPlaylistVibe = Boolean(input.vibeContent?.trim());
     const sc = input.structuredCore;
+    const strictLock = sc?.languages.strictLanguageLock !== false && (sc?.languages.preferred.length || 0) > 0;
     const dynamicRubric = sc
       ? `\nUSER STRUCTURED PREFERENCES (MUST DRIVE SCORING):
 - Priority Weights: Melody ${sc.priorityWeights.melody}% | Beat/Production ${sc.priorityWeights.beat}% | Vocal ${sc.priorityWeights.vocal}% | Lyric ${sc.priorityWeights.lyric}%
-- Preferred Languages: ${sc.languages.preferred.join(", ") || "Any"} | Avoid Languages: ${sc.languages.avoid.join(", ") || "None"}
-- Target Energy: ${sc.sonicProfile.energyRange} | Hook Speed: ${sc.sonicProfile.hookSpeed}
+- Music Scenes / Origins: ${sc.languages.preferred.join(", ") || "Any"} | Avoid Languages: ${sc.languages.avoid.join(", ") || "None"}
+- Strict Region/Language Lock: ${
+          strictLock
+            ? `ON — MANDATORY HARD VETO (1.0–3.0) if the track's language/origin is clearly OUTSIDE [${sc.languages.preferred.join(", ")}]${
+                sc.languages.allowLocalArtistsInEnglish
+                  ? " (EXCEPTION: Vietnamese/local artists singing in English ARE allowed)"
+                  : ""
+              }`
+            : "OFF"
+        }
+- Core Genres: ${sc.sonicProfile.coreGenres?.join(", ") || "Any"} | Preferred Era: ${sc.sonicProfile.eras?.join(", ") || "Any"}
+- Tempo/Energy: ${sc.sonicProfile.energyRange} | Hook Speed: ${sc.sonicProfile.hookSpeed} | Vocal Gender: ${sc.sonicProfile.vocalGender || "any"}
+- Vocal & Style: ${sc.sonicProfile.vocalPreference.join(", ") || "Any"}
 - Hard Vetos (INSTANT 1.0–4.0 VETO if triggered): ${sc.hardVetos.join("; ") || "None"}
 - Soft Dislikes (minor -0.5 to -1.5 penalty, NOT auto-veto): ${sc.softDislikes.join("; ") || "None"}`
       : "";
@@ -645,11 +824,28 @@ STRICT SCORING RUBRIC & ADVERSARIAL SELF-CHECK:
 
     const hasPlaylistVibe = Boolean(input.vibeContent?.trim());
     const sc = input.structuredCore;
+    const preferredScenes = sc?.languages.preferred || [];
+    const strictLock = sc?.languages.strictLanguageLock !== false && preferredScenes.length > 0;
+    const vietnameseOnly =
+      strictLock &&
+      preferredScenes.some((s) => /việt|viet|v-pop|vpop/i.test(s)) &&
+      !preferredScenes.some((s) => /us-uk|âu mỹ|english|k-pop|j-pop|c-pop|hàn|nhật|hoa/i.test(s));
+
     const structuredHints = sc
       ? `\nSTRUCTURED SCOUT GUARDRAILS:
-- Preferred Languages: ${sc.languages.preferred.join(", ") || "Any"} (Avoid: ${sc.languages.avoid.join(", ") || "None"})
-- Seed Artists/Producers/Sub-genres: ${[...sc.seedEntities.artists, ...sc.seedEntities.producers, ...sc.seedEntities.subgenres].slice(0, 10).join(", ") || "None"}
-- Listening Contexts: ${sc.sonicProfile.contexts.join(", ") || "Any"} | Energy: ${sc.sonicProfile.energyRange}
+- Music Scenes / Origins: ${preferredScenes.join(", ") || "Any"} (Avoid: ${sc.languages.avoid.join(", ") || "None"})
+- Strict Region Lock: ${
+          strictLock
+            ? `ON — EVERY query MUST strictly target [${preferredScenes.join(", ")}] music ONLY${
+                sc.languages.allowLocalArtistsInEnglish
+                  ? " (Vietnamese artists singing in English are fine, but NEVER pull unrelated US/Indian/global tracks)"
+                  : ""
+              }`
+            : "OFF"
+        }
+- Core Genres: ${sc.sonicProfile.coreGenres?.join(", ") || "Any"} | Era: ${sc.sonicProfile.eras?.join(", ") || "Any"}
+- Vocal Gender: ${sc.sonicProfile.vocalGender || "any"} | Energy: ${sc.sonicProfile.energyRange}
+- Seed Artists/Producers/Sub-genres: ${[...sc.seedEntities.artists, ...sc.seedEntities.producers, ...sc.seedEntities.subgenres].slice(0, 12).join(", ") || "None"}
 - Exploration Appetite: ${sc.explorationAppetite} (safe = stick tight to seed artists; balanced = 3 tight + 2 adjacent; adventurous = fresh adjacent sub-genres)`
       : "";
 
@@ -664,19 +860,26 @@ ${clipText(input.vibeContent, 3000)}
 CORE DNA (VETO & QUALITY BASELINE):
 ${clipText(input.coreDna, 4500) || "(None)"}`
     : `CORE DNA:
-${clipText(input.coreDna, 5500) || "Clean modern remix, melodic electronic, UK Garage, Jersey Club, Drill."}`
+${clipText(input.coreDna, 5500) || "Clean modern music matching the user's selected scene and genres."}`
 }
 
 LOVED POSITIVE ANCHORS (mirror these real artists, producers, channels, and sonic styles):
 ${anchors || "(Use reference artists & seed keywords from DNA above)"}
 
-EXPLORE MODE: ${input.isExplore ? "YES (discover adjacent fresh artists/sub-genres while strictly respecting Veto Gate)" : "NO (stay laser-tight to target artists, producers, and core style)"}
+EXPLORE MODE: ${input.isExplore ? "YES (discover adjacent fresh artists/sub-genres while strictly respecting Veto Gate & Region Lock)" : "NO (stay laser-tight to target artists, producers, and core style)"}
 EXTRA REQUEST: ${input.userPrompt || "(None)"}
 RECENTLY TRIED TO AVOID REPEATING:
 ${excluded || "(None)"}
 
 QUERY CRAFT RULES:
 - Anchor at least 3 queries on specific artist names, producers, remixers, labels, or sub-genre terms from the DNA/anchors.
+${
+  vietnameseOnly
+    ? `- STRICT VIETNAMESE SCENE LOCK: ALL 5 queries MUST explicitly include Vietnamese artist/producer names OR Vietnamese music anchors ("nhạc Việt", "V-Pop", "Indie Việt", "R&B Việt", "Rap Việt", Vietnamese song/mood keywords). NEVER output bare generic English genre queries that return Indian/Bollywood/US pop!`
+    : strictLock
+    ? `- STRICT SCENE LOCK: Every query MUST include region/language/artist anchors matching [${preferredScenes.join(", ")}]. NEVER output generic unanchored keywords that drift into unrelated languages or countries.`
+    : ""
+}
 - Avoid vague generic buzzwords that trigger YouTube spam ("best music 2025", "nonstop mix", "tiktok trending").
 - Return 5 distinct, concise YouTube search strings in JSON.`;
 
@@ -687,6 +890,7 @@ QUERY CRAFT RULES:
         responseSchema: QUERIES_RESPONSE_SCHEMA,
         temperature: 0.55,
         maxOutputTokens: 400,
+        thinkingConfig: { thinkingBudget: 0 },
       },
       signal: input.signal,
       timeoutMs: 45_000,
@@ -694,6 +898,71 @@ QUERY CRAFT RULES:
 
     const parsed = parseJsonSafe<{ queries?: string[] }>(response.text || "{}");
     return Array.isArray(parsed.queries) ? parsed.queries.slice(0, 5) : [];
+  }
+
+  async rankCandidatesByMetadata(input: RankCandidatesInput): Promise<number[]> {
+    const defaultOrder = input.candidates.map((c) => c.index);
+    if (input.candidates.length <= 2) return defaultOrder;
+
+    const sc = input.structuredCore;
+    const listText = input.candidates
+      .map((c) => `${c.index}: "${c.title.slice(0, 90)}" — ${c.channel.slice(0, 45)} (${c.durationText})`)
+      .join("\n");
+
+    const prompt = `Fast YouTube Music Candidate Prioritizer.
+Rank ALL candidate indices below from MOST LIKELY to fit the user's taste & music scene to LEAST LIKELY.
+Do NOT drop any index — return every index ordered best-first.
+
+TARGET PROFILE:
+- Music Scenes / Origins: ${sc?.languages.preferred.join(", ") || "Any"} | Strict Lock: ${sc?.languages.strictLanguageLock !== false ? "ON" : "OFF"}${
+      sc?.languages.allowLocalArtistsInEnglish ? " (local Vietnamese artists singing in English allowed)" : ""
+    }
+- Core Genres: ${sc?.sonicProfile.coreGenres?.join(", ") || "Any"} | Era: ${sc?.sonicProfile.eras?.join(", ") || "Any"}
+- Seed Artists / Producers: ${[...(sc?.seedEntities.artists || []), ...(sc?.seedEntities.producers || [])].slice(0, 12).join(", ") || "None"}
+- Hard Vetos: ${sc?.hardVetos.join("; ") || "None"}
+- Playlist / Prompt: ${clipText(input.vibeContent || "", 600) || "(None)"} | Extra request: ${input.userPrompt || "(None)"}
+
+CANDIDATES:
+${listText}
+
+RANKING RULES:
+1. Put tracks clearly belonging to the selected Music Scene(s), Core Genres, and Seed Artists/Producers at the VERY TOP.
+2. Push tracks from unrelated languages/countries (e.g. Indian/Bollywood, unrelated US/global pop if locked to Vietnamese music) or obvious spam/compilations/hard-veto versions to the VERY BOTTOM.
+3. Return JSON {"rankedIndices": number[]} containing the candidate indices.`;
+
+    try {
+      const response = await this.generateWithFailover("scout", {
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: RANK_CANDIDATES_SCHEMA,
+          temperature: 0.1,
+          maxOutputTokens: 300,
+          thinkingConfig: { thinkingBudget: 0 },
+        },
+        signal: input.signal,
+        timeoutMs: 15_000,
+      });
+
+      const parsed = parseJsonSafe<{ rankedIndices?: number[] }>(response.text || "{}");
+      if (!Array.isArray(parsed.rankedIndices)) return defaultOrder;
+
+      const validSet = new Set(defaultOrder);
+      const seen = new Set<number>();
+      const ordered: number[] = [];
+      for (const idx of parsed.rankedIndices) {
+        if (validSet.has(idx) && !seen.has(idx)) {
+          seen.add(idx);
+          ordered.push(idx);
+        }
+      }
+      for (const idx of defaultOrder) {
+        if (!seen.has(idx)) ordered.push(idx);
+      }
+      return ordered;
+    } catch {
+      return defaultOrder;
+    }
   }
 
   async synthesizeStructuredOnboarding(input: SynthesizeDnaInput): Promise<CoreTasteProfile> {
@@ -904,14 +1173,15 @@ Return ONLY valid JSON:
   },
   "newOpenQuestions"?: [{ "id": string, "dimension": string, "question": string, "options": string[] }]
 }
-Write "summary" and any question in ${langText}. Only add "addHardVetos" if user explicitly gave a very low score (<=3) or explicit veto reason.`;
+Write "summary" and any question in ${langText}. Focus strictly on the exact track(s) listed in RECENT SIGNALS above — NEVER invent or mix feedback from other songs. If the user likes a producer/artist but dislikes this specific arrangement, reflect that nuance accurately. Only add "addHardVetos" if user explicitly gave a very low score (<=3) or explicit veto reason.`;
 
     const response = await this.generateWithFailover("scout", {
       contents: [{ role: "user", parts: [{ text: prompt }] }],
       config: {
         responseMimeType: "application/json",
         temperature: 0.25,
-        maxOutputTokens: 1800,
+        maxOutputTokens: 1200,
+        thinkingConfig: { thinkingBudget: 0 },
       },
       signal: input.signal,
       timeoutMs: 45_000,

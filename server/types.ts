@@ -130,13 +130,24 @@ export interface TasteChangeLogEntry {
   previousSnapshot?: Partial<CoreTasteProfile>;
 }
 
+export type VocalGenderPreference = "any" | "female" | "male" | "duet";
+
 export interface CoreTasteProfile {
   version: 2;
-  languages: { preferred: string[]; openTo: string[]; avoid: string[] };
+  languages: {
+    preferred: string[];
+    openTo: string[];
+    avoid: string[];
+    strictLanguageLock?: boolean;
+    allowLocalArtistsInEnglish?: boolean;
+  };
   priorityWeights: PriorityWeights;
   sonicProfile: {
     energyRange: "low" | "medium" | "medium-high" | "high" | "varied";
     hookSpeed: "instant_5_10s" | "moderate_15_25s" | "slow_build_ok";
+    coreGenres?: string[];
+    eras?: string[];
+    vocalGender?: VocalGenderPreference;
     productionStyle: string[];
     vocalPreference: string[];
     contexts: string[];

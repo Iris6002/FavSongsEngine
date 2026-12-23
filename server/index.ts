@@ -3,7 +3,7 @@ import express from "express";
 import fs from "node:fs";
 import type { Server } from "node:http";
 import path from "node:path";
-import { apiRouter } from "./routes/api.js";
+import { abortAllActiveJobs, apiRouter } from "./routes/api.js";
 import { checkDependencies } from "./services/media.js";
 import { initStorage } from "./services/storage.js";
 import { ensureManagedTools } from "./services/tools.js";
@@ -54,6 +54,7 @@ export async function startServer(
         server,
         close: () =>
           new Promise<void>((resClose) => {
+            abortAllActiveJobs();
             server.close(() => resClose());
           }),
       });

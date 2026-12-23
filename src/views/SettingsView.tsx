@@ -50,6 +50,12 @@ export function SettingsView({
   const [hoverInstallTools, setHoverInstallTools] = useState(false);
   const [installingTools, setInstallingTools] = useState(false);
   const [toolsMessage, setToolsMessage] = useState("");
+  const [clearingCache, setClearingCache] = useState(false);
+  const [clearingHistory, setClearingHistory] = useState(false);
+  const [maintenanceError, setMaintenanceError] = useState("");
+
+  const hasActiveJob = Boolean(status?.activeJob);
+  const maintenanceLocked = hasActiveJob || Boolean(status?.toolsInstalling) || installingTools;
 
   useEffect(() => {
     void (async () => {
@@ -89,9 +95,10 @@ export function SettingsView({
     if (recheckingTools) return;
     setRecheckingTools(true);
     try {
+      await fetch("/api/system/status?refresh=1");
       await Promise.resolve(onUpdated());
     } finally {
-      setTimeout(() => setRecheckingTools(false), 400);
+      setTimeout(() => setRecheckingTools(false), 300);
     }
   };
 
@@ -113,6 +120,7 @@ export function SettingsView({
         ok?: boolean;
         installed?: string[];
         errors?: string[];
+        error?: string;
       };
       await Promise.resolve(onUpdated());
       if (data.ok) {
@@ -127,7 +135,8 @@ export function SettingsView({
         );
       } else {
         setToolsMessage(
-          data.errors?.[0] ||
+          data.error ||
+            data.errors?.[0] ||
             (language === "vi"
               ? "Không thể tải tự động. Kiểm tra kết nối mạng rồi thử lại."
               : "Auto-install failed. Check your network and try again.")
@@ -157,8 +166,25 @@ export function SettingsView({
   };
 
   const handleClearCache = async () => {
-    await fetch("/api/cache/clear", { method: "POST" });
-    onUpdated();
+    if (clearingCache || maintenanceLocked) return;
+    setClearingCache(true);
+    setMaintenanceError("");
+    try {
+      const res = await fetch("/api/cache/clear", { method: "POST" });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setMaintenanceError(
+          data.error ||
+            (language === "vi"
+              ? "Đang có tiến trình hoạt động, vui lòng đợi xong rồi dọn cache."
+              : "A task is running; please wait before clearing cache.")
+        );
+        return;
+      }
+      onUpdated();
+    } finally {
+      setClearingCache(false);
+    }
   };
 
   const handleResetUsage = async () => {
@@ -167,10 +193,27 @@ export function SettingsView({
   };
 
   const handleClearHistory = async () => {
-    await fetch("/api/history/clear", { method: "POST" });
-    setHistoryCleared(true);
-    setTimeout(() => setHistoryCleared(false), 2200);
-    onUpdated();
+    if (clearingHistory || maintenanceLocked) return;
+    setClearingHistory(true);
+    setMaintenanceError("");
+    try {
+      const res = await fetch("/api/history/clear", { method: "POST" });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setMaintenanceError(
+          data.error ||
+            (language === "vi"
+              ? "Đang có tiến trình hoạt động, vui lòng đợi xong rồi xóa lịch sử."
+              : "A task is running; please wait before clearing history.")
+        );
+        return;
+      }
+      setHistoryCleared(true);
+      setTimeout(() => setHistoryCleared(false), 2200);
+      onUpdated();
+    } finally {
+      setClearingHistory(false);
+    }
   };
 
   const usage = status?.usage;
@@ -267,6 +310,7 @@ export function SettingsView({
                   )}
                 </label>
                 <a
+                  data-tour="settings-api-btn"
                   href={`https://aistudio.google.com/apikey?hl=${language}`}
                   target="_blank"
                   rel="noreferrer"
@@ -277,6 +321,7 @@ export function SettingsView({
                 </a>
               </div>
               <input
+                data-tour="settings-api-input"
                 type="password"
                 value={geminiKey}
                 onChange={(e) => setGeminiKey(e.target.value)}
@@ -355,6 +400,7 @@ export function SettingsView({
         )}
 
         <button
+          data-tour="settings-save-btn"
           onClick={handleSave}
           className="btn-tactile inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
         >
@@ -364,7 +410,10 @@ export function SettingsView({
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <div className="liquid-surface rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <div
+          data-tour="settings-tools-card"
+          className="liquid-surface rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
+        >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-[var(--text-primary)]">
               <ScrambleText text={L.toolsStatusTitle} />
@@ -372,10 +421,17 @@ export function SettingsView({
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => void handleInstallOrUpdateTools()}
-                disabled={installingTools || Boolean(status?.toolsInstalling)}
+                disabled={maintenanceLocked}
                 onMouseEnter={() => setHoverInstallTools(true)}
                 onMouseLeave={() => setHoverInstallTools(false)}
-                className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)] disabled:opacity-60"
+                title={
+                  hasActiveJob
+                    ? language === "vi"
+                      ? "Tạm khóa khi đang có tiến trình AI chạy"
+                      : "Locked while an AI task is running"
+                    : undefined
+                }
+                className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <DownloadPulseIcon
                   hovered={hoverInstallTools || installingTools || Boolean(status?.toolsInstalling)}
@@ -413,12 +469,24 @@ export function SettingsView({
           <div className="mt-3 space-y-2 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[var(--text-muted)]">yt-dlp</span>
-              <span className={status?.ytDlp.available ? "text-[#4E8B6E]" : "text-[#D94848]"}>
-                {status?.ytDlp.available
+              <span
+                className={
+                  status === null
+                    ? "text-[var(--text-muted)]"
+                    : status.ytDlp.available
+                    ? "text-[#4E8B6E]"
+                    : "text-[#D94848]"
+                }
+              >
+                {status === null
+                  ? language === "vi"
+                    ? "Đang kiểm tra..."
+                    : "Checking..."
+                  : status.ytDlp.available
                   ? `OK (${status.ytDlp.version}${
                       status.ytDlp.source ? ` · ${formatToolSource(status.ytDlp.source)}` : ""
                     })`
-                  : status?.toolsInstalling
+                  : status.toolsInstalling
                   ? language === "vi"
                     ? "Đang tự động cài..."
                     : "Installing..."
@@ -427,10 +495,22 @@ export function SettingsView({
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[var(--text-muted)]">ffmpeg</span>
-              <span className={status?.ffmpeg.available ? "text-[#4E8B6E]" : "text-[#D94848]"}>
-                {status?.ffmpeg.available
+              <span
+                className={
+                  status === null
+                    ? "text-[var(--text-muted)]"
+                    : status.ffmpeg.available
+                    ? "text-[#4E8B6E]"
+                    : "text-[#D94848]"
+                }
+              >
+                {status === null
+                  ? language === "vi"
+                    ? "Đang kiểm tra..."
+                    : "Checking..."
+                  : status.ffmpeg.available
                   ? `OK${status.ffmpeg.source ? ` (${formatToolSource(status.ffmpeg.source)})` : ""}`
-                  : status?.toolsInstalling
+                  : status.toolsInstalling
                   ? language === "vi"
                     ? "Đang tự động cài..."
                     : "Installing..."
@@ -469,12 +549,25 @@ export function SettingsView({
             </div>
             <button
               onClick={handleClearCache}
-              className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[#D98A2B]/35 bg-[#D98A2B]/12 px-2.5 py-1 text-xs font-medium text-[#A86619] hover:bg-[#D98A2B]/20 dark:text-[#E8A756]"
+              disabled={clearingCache || maintenanceLocked}
+              className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[#D98A2B]/35 bg-[#D98A2B]/12 px-2.5 py-1 text-xs font-medium text-[#A86619] hover:bg-[#D98A2B]/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-[#E8A756]"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <ScrambleText text={L.clearCacheBtn} />
             </button>
           </div>
+          {maintenanceLocked && hasActiveJob && (
+            <p className="mt-2 rounded-lg bg-[#D98A2B]/10 px-2.5 py-1.5 text-[11px] text-[#A86619] dark:text-[#E8A756]">
+              {language === "vi"
+                ? "Đang có tiến trình AI chạy — tạm khóa cập nhật công cụ và xóa dữ liệu để tránh xung đột."
+                : "An AI job is running — maintenance actions are temporarily locked to prevent conflicts."}
+            </p>
+          )}
+          {maintenanceError && (
+            <p className="mt-2 rounded-lg bg-[#D94848]/10 px-2.5 py-1.5 text-[11px] text-[#D94848]">
+              {maintenanceError}
+            </p>
+          )}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-3.5 w-3.5 text-[#4E8B6E]" />
@@ -486,9 +579,10 @@ export function SettingsView({
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => void handleClearHistory()}
+                disabled={clearingHistory || maintenanceLocked}
                 onMouseEnter={() => setHoverClearHistory(true)}
                 onMouseLeave={() => setHoverClearHistory(false)}
-                className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <RefreshSpinIcon hovered={hoverClearHistory} className="h-3 w-3" />
                 {historyCleared

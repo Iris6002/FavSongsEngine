@@ -92,7 +92,7 @@ function AppShell() {
     };
   }, [theme]);
 
-  const refreshAll = async () => {
+  const refreshAll = async (isInitial = false) => {
     const [statusRes, playlistsRes, configRes] = await Promise.all([
       fetch("/api/system/status"),
       fetch("/api/playlists"),
@@ -107,7 +107,7 @@ function AppShell() {
     setLanguage(cfg.language || "vi");
     setTheme(cfg.theme || "light");
 
-    if (!st.hasCoreDna) {
+    if (isInitial && !st.hasCoreDna) {
       setActiveTab("onboarding");
     }
     if (pl.length === 0) {
@@ -118,7 +118,7 @@ function AppShell() {
   };
 
   useEffect(() => {
-    void refreshAll();
+    void refreshAll(true);
   }, []);
 
   useEffect(() => {
@@ -516,9 +516,12 @@ function AppShell() {
         language={language}
         onClose={() => setCreateModalOpen(false)}
         onCreated={(created) => {
-          void refreshAll();
+          setPlaylists((prev) =>
+            prev.some((p) => p.id === created.id) ? prev : [...prev, created]
+          );
           setActivePlaylistId(created.id);
           setActiveTab("playlist");
+          void refreshAll();
         }}
       />
 

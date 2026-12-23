@@ -8,6 +8,7 @@ import {
   shell,
   Tray,
 } from "electron";
+import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -24,13 +25,38 @@ let lastTourState: {
   placement: "right" | "bottom" | "top" | "left";
   targetRect: { left: number; top: number; width: number; height: number } | null;
 } | null = null;
-let tourCardSize = { width: 380, height: 370 };
+let tourCardSize = { width: 410, height: 420 };
 const TOUR_SHADOW_PAD = 20;
 let tray: Tray | null = null;
 let isQuitting = false;
 let serverPort = 3456;
 let closeServer: (() => Promise<void>) | null = null;
 let userDataDirPath = "";
+
+function getWidgetStateFile(): string {
+  return path.join(userDataDirPath, "widget-state.json");
+}
+
+function readSavedWidgetVisible(): boolean {
+  try {
+    if (!userDataDirPath) return false;
+    const raw = fs.readFileSync(getWidgetStateFile(), "utf8");
+    const parsed = JSON.parse(raw) as { visible?: boolean };
+    return parsed?.visible === true;
+  } catch {
+    return false;
+  }
+}
+
+function saveWidgetVisible(visible: boolean) {
+  try {
+    if (!userDataDirPath) return;
+    fs.mkdirSync(userDataDirPath, { recursive: true });
+    fs.writeFileSync(getWidgetStateFile(), JSON.stringify({ visible }), "utf8");
+  } catch {
+    // non-fatal
+  }
+}
 
 const dynamicImport = new Function("p", "return import(p)") as (
   p: string
@@ -272,6 +298,12 @@ function ensureTourWindow() {
     }
   });
 
+  tourWindow.on("close", (e) => {
+    if (lastTourState && !isQuitting) {
+      e.preventDefault();
+    }
+  });
+
   tourWindow.on("closed", () => {
     tourWindow = null;
   });
@@ -320,6 +352,9 @@ function createWidgetWindow() {
   widgetWindow.on("closed", () => {
     widgetWindow = null;
     widgetVisible = false;
+    if (!isQuitting) {
+      saveWidgetVisible(false);
+    }
   });
 }
 
@@ -329,11 +364,13 @@ function toggleWidgetWithAnimation() {
     widgetHideTimer = null;
   }
   if (!widgetWindow || widgetWindow.isDestroyed()) {
+    saveWidgetVisible(true);
     createWidgetWindow();
     return;
   }
   if (widgetVisible && widgetWindow.isVisible()) {
     widgetVisible = false;
+    saveWidgetVisible(false);
     widgetWindow.webContents.send("widget:visibility", false);
     widgetHideTimer = setTimeout(() => {
       if (!widgetVisible && widgetWindow && !widgetWindow.isDestroyed()) {
@@ -343,6 +380,7 @@ function toggleWidgetWithAnimation() {
     }, 260);
   } else {
     widgetVisible = true;
+    saveWidgetVisible(true);
     widgetWindow.showInactive();
     widgetWindow.webContents.send("widget:visibility", true);
   }
@@ -413,7 +451,10 @@ app.whenReady().then(async () => {
   closeServer = running.close;
 
   createMainWindow();
-  // Vinyl Widget defaults to OFF on launch; user can toggle it anytime from Sidebar or Tray
+  // First-launch default is OFF; restore last user toggle state across launches
+  if (readSavedWidgetVisible()) {
+    createWidgetWindow();
+  }
   try {
     createTray();
   } catch {
@@ -481,8 +522,8 @@ app.whenReady().then(async () => {
   ipcMain.on("tour:resize", (_event, size: { width: number; height: number }) => {
     if (!size) return;
     tourCardSize = {
-      width: Math.min(440, Math.max(320, Math.round(size.width))),
-      height: Math.min(680, Math.max(200, Math.round(size.height))),
+      width: Math.min(460, Math.max(320, Math.round(size.width))),
+      height: Math.min(720, Math.max(220, Math.round(size.height))),
     };
     if (lastTourState && tourWindow && !tourWindow.isDestroyed()) {
       positionTourWindow();

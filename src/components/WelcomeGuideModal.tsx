@@ -4,7 +4,7 @@ import {
   getTourSteps,
   GUIDE_STORAGE_KEY,
 } from "../lib/tourSteps";
-import type { Language, SystemStatus, ThemeMode, TourPopoverAction } from "../types";
+import type { Language, SystemStatus, ThemeMode } from "../types";
 import type { NavTab } from "./Sidebar";
 import { TourCardContent } from "./TourCardContent";
 
@@ -29,10 +29,37 @@ interface TargetRect {
 
 const SPOTLIGHT_PAD = 8;
 
+function isTrulyVisible(el: Element): boolean {
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 4 || rect.height <= 4) return false;
+
+  let cur: Element | null = el;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    const style = window.getComputedStyle(cur);
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      Number(style.opacity) < 0.05
+    ) {
+      return false;
+    }
+    if (
+      (style.overflow === "hidden" ||
+        style.overflowY === "hidden" ||
+        style.overflowX === "hidden") &&
+      cur !== el
+    ) {
+      const pr = cur.getBoundingClientRect();
+      if (pr.width <= 2 || pr.height <= 2) return false;
+    }
+    cur = cur.parentElement;
+  }
+  return true;
+}
+
 export function WelcomeGuideModal({
   open,
   language,
-  theme,
   activeTab,
   status,
   onNavigateTab,
@@ -45,20 +72,26 @@ export function WelcomeGuideModal({
     w: typeof window !== "undefined" ? window.innerWidth : 1200,
     h: typeof window !== "undefined" ? window.innerHeight : 800,
   }));
-  const [cardSize, setCardSize] = useState({ width: 380, height: 370 });
+  const [cardSize, setCardSize] = useState({ width: 410, height: 380 });
 
   const cardRef = useRef<HTMLDivElement | null>(null);
   const initialTabRef = useRef<NavTab>(activeTab);
   const wasOpenRef = useRef(false);
+  const lastNavKeyRef = useRef<string>("");
 
   const tourSteps = getTourSteps(language);
   const current = tourSteps[step] || tourSteps[0];
-  const useDesktopPopover = Boolean(window.favSongsDesktop?.updateTourPopover);
+
+  // Always dismiss any legacy Electron child tour window when mounting/opening
+  useEffect(() => {
+    window.favSongsDesktop?.updateTourPopover?.(null);
+  }, []);
 
   // Track open transitions & initialize state
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       initialTabRef.current = activeTab;
+      lastNavKeyRef.current = "";
       setStep(0);
       try {
         setDontShowAgain(Boolean(localStorage.getItem(GUIDE_STORAGE_KEY)));
@@ -69,63 +102,95 @@ export function WelcomeGuideModal({
     wasOpenRef.current = open;
   }, [open, activeTab]);
 
-  // Switch to the step's target tab automatically
+  // Switch to the step's target tab only when entering a step (never fights user clicks)
   useEffect(() => {
     if (!open) return;
-    if (activeTab !== current.tab) {
-      onNavigateTab(current.tab);
+    const navKey = `${step}:${current.tab}`;
+    if (lastNavKeyRef.current !== navKey) {
+      lastNavKeyRef.current = navKey;
+      if (activeTab !== current.tab) {
+        onNavigateTab(current.tab);
+      }
     }
   }, [open, step, current.tab, activeTab, onNavigateTab]);
 
+  const findVisibleTarget = useCallback((selector: string): Element | null => {
+    const parts = selector
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const part of parts) {
+      const matches = document.querySelectorAll(part);
+      for (const el of matches) {
+        if (isTrulyVisible(el)) return el;
+      }
+    }
+    return null;
+  }, []);
+
   const measureTarget = useCallback(() => {
     if (!open) return;
-    setViewport({ w: window.innerWidth, h: window.innerHeight });
-    const el = document.querySelector(current.selector);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    setViewport({ w: vw, h: vh });
+
+    const el = findVisibleTarget(current.selector);
     if (!el) {
       setTargetRect(null);
       return;
     }
     const r = el.getBoundingClientRect();
-    if (r.width > 4 && r.height > 4) {
-      setTargetRect({
-        left: r.left,
-        top: r.top,
-        width: r.width,
-        height: r.height,
-      });
+    // Clip rect to current visible viewport so off-screen portions never skew placement
+    const left = Math.max(0, r.left);
+    const top = Math.max(0, r.top);
+    const right = Math.min(vw, r.right);
+    const bottom = Math.min(vh, r.bottom);
+    const width = Math.max(0, right - left);
+    const height = Math.max(0, bottom - top);
+
+    if (width > 4 && height > 4) {
+      setTargetRect({ left, top, width, height });
     } else {
       setTargetRect(null);
     }
-  }, [open, current.selector]);
+  }, [open, current.selector, findVisibleTarget]);
 
   useLayoutEffect(() => {
     if (!open) return;
-    const el = document.querySelector(current.selector);
+    const el = findVisibleTarget(current.selector);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
     }
     const raf = requestAnimationFrame(measureTarget);
     const t1 = setTimeout(measureTarget, 120);
     const t2 = setTimeout(measureTarget, 340);
+    const t3 = setTimeout(measureTarget, 650);
 
     window.addEventListener("resize", measureTarget);
     window.addEventListener("scroll", measureTarget, true);
-    const ro = el ? new ResizeObserver(measureTarget) : null;
-    if (el && ro) ro.observe(el);
+    window.visualViewport?.addEventListener("resize", measureTarget);
+    window.visualViewport?.addEventListener("scroll", measureTarget);
+
+    const ro = new ResizeObserver(measureTarget);
+    ro.observe(document.documentElement);
+    if (el) ro.observe(el);
 
     return () => {
       cancelAnimationFrame(raf);
       clearTimeout(t1);
       clearTimeout(t2);
+      clearTimeout(t3);
       window.removeEventListener("resize", measureTarget);
       window.removeEventListener("scroll", measureTarget, true);
-      ro?.disconnect();
+      window.visualViewport?.removeEventListener("resize", measureTarget);
+      window.visualViewport?.removeEventListener("scroll", measureTarget);
+      ro.disconnect();
     };
-  }, [open, step, activeTab, current.selector, measureTarget]);
+  }, [open, step, activeTab, status?.hasCoreDna, current.selector, findVisibleTarget, measureTarget]);
 
-  // Measure web fallback card height dynamically
+  // Measure rendered tour card size dynamically (handles image slide changes, zoom, and window resize)
   useLayoutEffect(() => {
-    if (!open || useDesktopPopover) return;
+    if (!open) return;
     const el = cardRef.current;
     if (!el) return;
     const updateSize = () => {
@@ -141,12 +206,10 @@ export function WelcomeGuideModal({
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [open, useDesktopPopover, step, language]);
+  }, [open, step, language, viewport.w, viewport.h]);
 
   const handleClose = useCallback(() => {
-    if (window.favSongsDesktop?.updateTourPopover) {
-      window.favSongsDesktop.updateTourPopover(null);
-    }
+    window.favSongsDesktop?.updateTourPopover?.(null);
     if (!status?.apiConfigured) {
       onNavigateTab("settings");
     } else if (!status?.hasCoreDna) {
@@ -170,64 +233,16 @@ export function WelcomeGuideModal({
     }
   }, []);
 
-  // Sync state to Electron floating child window when in desktop mode
-  useEffect(() => {
-    if (!useDesktopPopover) return;
-    if (!open) {
-      window.favSongsDesktop?.updateTourPopover?.(null);
-      return;
-    }
-    window.favSongsDesktop?.updateTourPopover?.({
-      step,
-      language,
-      theme,
-      dontShowAgain,
-      placement: current.placement,
-      targetRect,
-    });
-  }, [
-    useDesktopPopover,
-    open,
-    step,
-    language,
-    theme,
-    dontShowAgain,
-    current.placement,
-    targetRect,
-  ]);
-
-  // Listen to actions coming from Electron floating tour window
-  useEffect(() => {
-    if (!open || !useDesktopPopover) return;
-    const unsub = window.favSongsDesktop?.onTourAction?.((action: TourPopoverAction) => {
-      if (action.type === "next") {
-        setStep((s) => (s < tourSteps.length - 1 ? s + 1 : s));
-      } else if (action.type === "prev") {
-        setStep((s) => (s > 0 ? s - 1 : s));
-      } else if (action.type === "jump" && typeof action.step === "number") {
-        setStep(Math.max(0, Math.min(tourSteps.length - 1, action.step)));
-      } else if (action.type === "toggleDontShow" && typeof action.checked === "boolean") {
-        toggleDontShow(action.checked);
-      } else if (action.type === "close") {
-        handleClose();
-      }
-    });
-    return () => unsub?.();
-  }, [open, useDesktopPopover, tourSteps.length, toggleDontShow, handleClose]);
-
-  // Hide floating window on unmount
-  useEffect(() => {
-    return () => {
-      window.favSongsDesktop?.updateTourPopover?.(null);
-    };
-  }, []);
-
-  // Keyboard navigation when main window has focus
+  // Keyboard navigation (ignore when typing in inputs; never auto-close on Escape)
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") handleClose();
-      else if (e.key === "ArrowRight") {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === "ArrowRight") {
         setStep((s) => (s < tourSteps.length - 1 ? s + 1 : s));
       } else if (e.key === "ArrowLeft") {
         setStep((s) => (s > 0 ? s - 1 : s));
@@ -235,7 +250,7 @@ export function WelcomeGuideModal({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, handleClose, tourSteps.length]);
+  }, [open, tourSteps.length]);
 
   if (!open) return null;
 
@@ -248,26 +263,26 @@ export function WelcomeGuideModal({
       }
     : null;
 
-  const fallbackPos = !useDesktopPopover
-    ? computeNonOverlappingPosition(
-        hole,
-        Math.min(cardSize.width, viewport.w - 24),
-        Math.min(cardSize.height, viewport.h - 24),
-        current.placement,
-        { x: 0, y: 0, w: viewport.w, h: viewport.h },
-        16,
-        12
-      )
-    : { x: 0, y: 0 };
+  const effectiveCardW = Math.min(cardSize.width, Math.max(280, viewport.w - 24));
+  const effectiveCardH = Math.min(cardSize.height, Math.max(200, viewport.h - 24));
+
+  const cardPos = computeNonOverlappingPosition(
+    hole,
+    effectiveCardW,
+    effectiveCardH,
+    current.placement,
+    { x: 0, y: 0, w: viewport.w, h: viewport.h },
+    16,
+    12
+  );
 
   return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true">
-      {/* SVG Spotlight Mask */}
+    <div className="pointer-events-none fixed inset-0 z-50" role="dialog" aria-modal="false">
+      {/* SVG Spotlight Mask — click-through so user can interact freely without ever dismissing the tour */}
       <svg
-        className="pointer-events-auto fixed inset-0 h-full w-full"
+        className="pointer-events-none fixed inset-0 h-full w-full"
         width={viewport.w}
         height={viewport.h}
-        onClick={handleClose}
       >
         <defs>
           <mask id="favsongs-tour-mask">
@@ -311,30 +326,27 @@ export function WelcomeGuideModal({
         />
       )}
 
-      {/* Web-browser fallback card (Desktop mode uses floating Electron child window) */}
-      {!useDesktopPopover && (
-        <div
-          ref={cardRef}
-          onClick={(e) => e.stopPropagation()}
-          style={{
-            transform: `translate3d(${fallbackPos.x}px, ${fallbackPos.y}px, 0)`,
-          }}
-          className="fixed top-0 left-0 max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] overflow-y-auto transition-transform duration-300 ease-out"
-        >
-          <TourCardContent
-            step={step}
-            steps={tourSteps}
-            language={language}
-            dontShowAgain={dontShowAgain}
-            onToggleDontShow={toggleDontShow}
-            onPrev={() => setStep((s) => (s > 0 ? s - 1 : s))}
-            onNext={() => setStep((s) => (s < tourSteps.length - 1 ? s + 1 : s))}
-            onJump={(idx) => setStep(idx)}
-            onClose={handleClose}
-            className="shadow-2xl"
-          />
-        </div>
-      )}
+      {/* In-window non-overlapping tour card (exact 1:1 coordinate space at every size & zoom level) */}
+      <div
+        ref={cardRef}
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          transform: `translate3d(${cardPos.x}px, ${cardPos.y}px, 0)`,
+        }}
+        className="pointer-events-auto fixed top-0 left-0 max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl shadow-[0_24px_60px_-14px_rgba(0,0,0,0.48)] transition-transform duration-300 ease-out"
+      >
+        <TourCardContent
+          step={step}
+          steps={tourSteps}
+          language={language}
+          dontShowAgain={dontShowAgain}
+          onToggleDontShow={toggleDontShow}
+          onPrev={() => setStep((s) => Math.max(0, s - 1))}
+          onNext={() => setStep((s) => Math.min(tourSteps.length - 1, s + 1))}
+          onJump={(idx) => setStep(idx)}
+          onClose={handleClose}
+        />
+      </div>
     </div>
   );
 }

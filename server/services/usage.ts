@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { AiErrorKind, ModelUsageEntry, UsageSnapshot } from "../types.js";
-import { USER_DATA_DIR } from "./storage.js";
+import { atomicWriteFileSync, USER_DATA_DIR } from "./storage.js";
 
 const USAGE_PATH = path.join(USER_DATA_DIR, "usage.json");
 
@@ -66,10 +66,7 @@ function loadStoredUsage(): StoredUsage {
 
 function saveStoredUsage(data: StoredUsage) {
   try {
-    if (!fs.existsSync(USER_DATA_DIR)) {
-      fs.mkdirSync(USER_DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(USAGE_PATH, JSON.stringify(data, null, 2), "utf8");
+    atomicWriteFileSync(USAGE_PATH, JSON.stringify(data, null, 2));
   } catch {
     // ignore disk errors for usage telemetry
   }

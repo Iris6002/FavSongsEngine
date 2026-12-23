@@ -54,11 +54,16 @@ export function createDefaultCoreTasteProfile(partial?: Partial<CoreTasteProfile
       preferred: dedupStrings(partial?.languages?.preferred),
       openTo: dedupStrings(partial?.languages?.openTo),
       avoid: dedupStrings(partial?.languages?.avoid),
+      strictLanguageLock: partial?.languages?.strictLanguageLock ?? true,
+      allowLocalArtistsInEnglish: partial?.languages?.allowLocalArtistsInEnglish ?? true,
     },
     priorityWeights: normalizePriorityWeights(partial?.priorityWeights),
     sonicProfile: {
       energyRange: partial?.sonicProfile?.energyRange || "medium-high",
       hookSpeed: partial?.sonicProfile?.hookSpeed || "instant_5_10s",
+      coreGenres: dedupStrings(partial?.sonicProfile?.coreGenres),
+      eras: dedupStrings(partial?.sonicProfile?.eras),
+      vocalGender: partial?.sonicProfile?.vocalGender || "any",
       productionStyle: dedupStrings(partial?.sonicProfile?.productionStyle),
       vocalPreference: dedupStrings(partial?.sonicProfile?.vocalPreference),
       contexts: dedupStrings(partial?.sonicProfile?.contexts),
@@ -172,7 +177,7 @@ export function recalculateConfidence(
 
   const langCount = profile.languages.preferred.length + profile.languages.openTo.length;
   const languages: ConfidenceLevel =
-    profile.languages.preferred.length >= 1 && langCount >= 2
+    profile.languages.preferred.length >= 1 && (profile.languages.strictLanguageLock || langCount >= 2)
       ? "high"
       : langCount >= 1
       ? "medium"
@@ -183,8 +188,9 @@ export function recalculateConfidence(
   const priorityWeights: ConfidenceLevel = !isDefaultWeights ? "high" : "medium";
 
   const sonicSignals =
+    (profile.sonicProfile.coreGenres?.length || 0) * 1.5 +
+    (profile.sonicProfile.eras?.length || 0) +
     profile.sonicProfile.productionStyle.length +
-    profile.sonicProfile.contexts.length +
     profile.sonicProfile.extraNotes.length +
     profile.calibrationAnchors.loved.length;
   const sonicProfile: ConfidenceLevel =
@@ -197,7 +203,9 @@ export function recalculateConfidence(
   const hardVetos: ConfidenceLevel =
     vetoSignals >= 3 ? "high" : vetoSignals >= 1 ? "medium" : "low";
 
-  const vocalSignals = profile.sonicProfile.vocalPreference.length;
+  const vocalSignals =
+    profile.sonicProfile.vocalPreference.length +
+    (profile.sonicProfile.vocalGender && profile.sonicProfile.vocalGender !== "any" ? 1 : 0);
   const vocalBoundary: ConfidenceLevel =
     vocalSignals >= 2 ? "high" : vocalSignals >= 1 ? "medium" : "low";
 
@@ -252,7 +260,23 @@ export function compileProfileToMarkdown(
   );
   if (profile.languages.preferred.length > 0) {
     lines.push(
-      `- **${isEn ? "Preferred languages" : "Ngôn ngữ ưu tiên"}:** ${profile.languages.preferred.join(", ")}`
+      `- **${isEn ? "Music Scenes / Origins" : "Cảnh nhạc / Xuất xứ"}:** ${profile.languages.preferred.join(", ")}`
+    );
+  }
+  if (profile.languages.strictLanguageLock) {
+    lines.push(
+      `- **${isEn ? "Strict Region Lock" : "Khóa cứng vùng nhạc"}:** ${
+        isEn
+          ? "YES — strictly reject tracks outside selected music scenes/languages"
+          : "BẬT — loại thẳng nhạc ngoài vùng/ngôn ngữ đã chọn"
+      }`
+    );
+  }
+  if (profile.languages.allowLocalArtistsInEnglish) {
+    lines.push(
+      `- **${isEn ? "Local artists in English" : "Nghệ sĩ Việt hát tiếng Anh"}:** ${
+        isEn ? "Allowed" : "Chấp nhận"
+      }`
     );
   }
   if (profile.languages.openTo.length > 0) {
@@ -264,10 +288,25 @@ export function compileProfileToMarkdown(
   lines.push(`- **${isEn ? "Exploration" : "Độ khám phá"}:** ${profile.explorationAppetite}`);
   lines.push("");
 
-  lines.push(isEn ? "## 2. Sonic Profile & Contexts" : "## 2. Đặc trưng âm thanh & Bối cảnh");
+  lines.push(isEn ? "## 2. Core Genres, Era & Sonic Profile" : "## 2. Thể loại cốt lõi, Thời đại & Màu âm thanh");
+  if ((profile.sonicProfile.coreGenres?.length || 0) > 0) {
+    lines.push(
+      `- **${isEn ? "Core Genres" : "Thể loại cốt lõi"}:** ${profile.sonicProfile.coreGenres!.join(", ")}`
+    );
+  }
+  if ((profile.sonicProfile.eras?.length || 0) > 0) {
+    lines.push(
+      `- **${isEn ? "Preferred Era" : "Thời đại nhạc"}:** ${profile.sonicProfile.eras!.join(", ")}`
+    );
+  }
   lines.push(
-    `- **${isEn ? "Energy" : "Năng lượng"}:** ${profile.sonicProfile.energyRange} | **Hook:** ${profile.sonicProfile.hookSpeed}`
+    `- **${isEn ? "Tempo / Energy" : "Nhịp độ / Năng lượng"}:** ${profile.sonicProfile.energyRange} | **Hook:** ${profile.sonicProfile.hookSpeed}`
   );
+  if (profile.sonicProfile.vocalGender && profile.sonicProfile.vocalGender !== "any") {
+    lines.push(
+      `- **${isEn ? "Vocal Gender" : "Giới tính giọng"}:** ${profile.sonicProfile.vocalGender}`
+    );
+  }
   if (profile.sonicProfile.productionStyle.length > 0) {
     lines.push(
       `- **${isEn ? "Production" : "Chất beat / Phối khí"}:** ${profile.sonicProfile.productionStyle.join(", ")}`
@@ -275,12 +314,7 @@ export function compileProfileToMarkdown(
   }
   if (profile.sonicProfile.vocalPreference.length > 0) {
     lines.push(
-      `- **${isEn ? "Vocals" : "Gu giọng hát"}:** ${profile.sonicProfile.vocalPreference.join(", ")}`
-    );
-  }
-  if (profile.sonicProfile.contexts.length > 0) {
-    lines.push(
-      `- **${isEn ? "Contexts" : "Bối cảnh nghe"}:** ${profile.sonicProfile.contexts.join(", ")}`
+      `- **${isEn ? "Vocals" : "Màu giọng & Rap"}:** ${profile.sonicProfile.vocalPreference.join(", ")}`
     );
   }
   for (const note of profile.sonicProfile.extraNotes.slice(0, 4)) {
@@ -374,6 +408,8 @@ function applyPatchFields(current: CoreTasteProfile, patch: TasteProfilePatch): 
       ),
       openTo: mergeStrings(current.languages.openTo, patch.addLanguagesOpenTo),
       avoid: mergeStrings(current.languages.avoid, patch.addLanguagesAvoid),
+      strictLanguageLock: current.languages.strictLanguageLock ?? true,
+      allowLocalArtistsInEnglish: current.languages.allowLocalArtistsInEnglish ?? true,
     },
     priorityWeights: patch.priorityWeights
       ? normalizePriorityWeights(patch.priorityWeights)
@@ -381,6 +417,9 @@ function applyPatchFields(current: CoreTasteProfile, patch: TasteProfilePatch): 
     sonicProfile: {
       energyRange: patch.energyRange || current.sonicProfile.energyRange,
       hookSpeed: patch.hookSpeed || current.sonicProfile.hookSpeed,
+      coreGenres: current.sonicProfile.coreGenres || [],
+      eras: current.sonicProfile.eras || [],
+      vocalGender: current.sonicProfile.vocalGender || "any",
       productionStyle: mergeStrings(current.sonicProfile.productionStyle, patch.addProductionStyles),
       vocalPreference: mergeStrings(current.sonicProfile.vocalPreference, patch.addVocalPreferences),
       contexts: mergeStrings(current.sonicProfile.contexts, patch.addContexts),

@@ -3,19 +3,22 @@ import {
   Disc3,
   KeyRound,
   ListMusic,
-  PlayCircle,
   SlidersHorizontal,
   Sparkles,
+  Wrench,
 } from "lucide-react";
 import type { Language } from "../types";
 import type { NavTab } from "../components/Sidebar";
 
-export const GUIDE_STORAGE_KEY = "favsongs_guide_hide_v2";
+export const GUIDE_STORAGE_KEY = "favsongs_guide_hide_v3";
 
 export type TourPlacement = "right" | "bottom" | "top" | "left";
 
 export interface TourStepMeta {
   id: string;
+  groupIndex: number; // 1-based main step (1..9)
+  subIndex?: number; // 0-based sub-step inside group
+  subCount?: number; // total sub-steps in group (defaults to 1)
   tab: NavTab;
   selector: string;
   placement: TourPlacement;
@@ -26,6 +29,7 @@ export interface TourStepMeta {
   what: string;
   steps: string[];
   bestTip: string;
+  visual?: "api-key-guide";
   actionUrl?: string;
   actionText?: string;
 }
@@ -80,68 +84,81 @@ export function computeNonOverlappingPosition(
     ...allSides.filter((s) => s !== preferred),
   ];
 
-  const candidateCoords = (side: TourPlacement): { x: number; y: number } => {
+  const candidateCoords = (side: TourPlacement): Array<{ x: number; y: number }> => {
     if (side === "right") {
-      return {
-        x: hole.x + hole.w + gap,
-        y: hole.y + hole.h / 2 - cardH / 2,
-      };
+      return [
+        { x: hole.x + hole.w + gap, y: hole.y + hole.h / 2 - cardH / 2 },
+        { x: hole.x + hole.w + gap, y: hole.y },
+        { x: hole.x + hole.w + gap, y: hole.y + hole.h - cardH },
+      ];
     }
     if (side === "left") {
-      return {
-        x: hole.x - gap - cardW,
-        y: hole.y + hole.h / 2 - cardH / 2,
-      };
+      return [
+        { x: hole.x - gap - cardW, y: hole.y + hole.h / 2 - cardH / 2 },
+        { x: hole.x - gap - cardW, y: hole.y },
+        { x: hole.x - gap - cardW, y: hole.y + hole.h - cardH },
+      ];
     }
     if (side === "bottom") {
-      return {
-        x: hole.x + hole.w / 2 - cardW / 2,
-        y: hole.y + hole.h + gap,
-      };
+      return [
+        { x: hole.x + hole.w / 2 - cardW / 2, y: hole.y + hole.h + gap },
+        { x: hole.x, y: hole.y + hole.h + gap },
+        { x: hole.x + hole.w - cardW, y: hole.y + hole.h + gap },
+      ];
     }
-    return {
-      x: hole.x + hole.w / 2 - cardW / 2,
-      y: hole.y - gap - cardH,
-    };
+    return [
+      { x: hole.x + hole.w / 2 - cardW / 2, y: hole.y - gap - cardH },
+      { x: hole.x, y: hole.y - gap - cardH },
+      { x: hole.x + hole.w - cardW, y: hole.y - gap - cardH },
+    ];
   };
 
-  // Pass 1: find a side that fits cleanly inside bounds with ZERO overlap with hole
+  const corners: Array<{ x: number; y: number }> = [
+    { x: bounds.x + bounds.w - cardW - margin, y: bounds.y + margin },
+    { x: bounds.x + bounds.w - cardW - margin, y: bounds.y + bounds.h - cardH - margin },
+    { x: bounds.x + margin, y: bounds.y + bounds.h - cardH - margin },
+    { x: bounds.x + margin, y: bounds.y + margin },
+  ];
+
+  // Pass 1: find a preferred-side candidate that fits cleanly with ZERO overlap with hole
   for (const side of ordered) {
-    const raw = candidateCoords(side);
-    const clamped = clampToBounds(raw.x, raw.y, cardW, cardH, bounds, margin);
-    const box: RectBox = { x: clamped.x, y: clamped.y, w: cardW, h: cardH };
-    const fitsExactly =
-      raw.x >= bounds.x + margin &&
-      raw.x + cardW <= bounds.x + bounds.w - margin &&
-      raw.y >= bounds.y + margin &&
-      raw.y + cardH <= bounds.y + bounds.h - margin;
-    if (fitsExactly && intersectionArea(box, hole) === 0) {
+    for (const raw of candidateCoords(side)) {
+      const clamped = clampToBounds(raw.x, raw.y, cardW, cardH, bounds, margin);
+      const box: RectBox = { x: clamped.x, y: clamped.y, w: cardW, h: cardH };
+      const fitsExactly =
+        raw.x >= bounds.x + margin &&
+        raw.x + cardW <= bounds.x + bounds.w - margin &&
+        raw.y >= bounds.y + margin &&
+        raw.y + cardH <= bounds.y + bounds.h - margin;
+      if (fitsExactly && intersectionArea(box, hole) === 0) {
+        return clamped;
+      }
+    }
+  }
+
+  // Pass 2: even when clamped against window edge, pick the first side/alignment with ZERO overlap
+  for (const side of ordered) {
+    for (const raw of candidateCoords(side)) {
+      const clamped = clampToBounds(raw.x, raw.y, cardW, cardH, bounds, margin);
+      if (intersectionArea({ x: clamped.x, y: clamped.y, w: cardW, h: cardH }, hole) === 0) {
+        return clamped;
+      }
+    }
+  }
+
+  // Pass 3: check all 4 viewport corners for ZERO overlap (handles huge targets / zoomed windows)
+  for (const corner of corners) {
+    const clamped = clampToBounds(corner.x, corner.y, cardW, cardH, bounds, margin);
+    if (intersectionArea({ x: clamped.x, y: clamped.y, w: cardW, h: cardH }, hole) === 0) {
       return clamped;
     }
   }
 
-  // Pass 2: even if clamped, pick the first side with ZERO overlap
-  for (const side of ordered) {
-    const raw = candidateCoords(side);
-    const clamped = clampToBounds(raw.x, raw.y, cardW, cardH, bounds, margin);
-    const box: RectBox = { x: clamped.x, y: clamped.y, w: cardW, h: cardH };
-    if (intersectionArea(box, hole) === 0) {
-      return clamped;
-    }
-  }
-
-  // Pass 3: fallback to minimum intersection area clamped inside bounds
-  let best = clampToBounds(
-    candidateCoords(preferred).x,
-    candidateCoords(preferred).y,
-    cardW,
-    cardH,
-    bounds,
-    margin
-  );
+  // Pass 4: fallback to minimum intersection area across all candidates + corners
+  const allCandidates = [...ordered.flatMap((s) => candidateCoords(s)), ...corners];
+  let best = clampToBounds(allCandidates[0].x, allCandidates[0].y, cardW, cardH, bounds, margin);
   let minOverlap = Infinity;
-  for (const side of ordered) {
-    const raw = candidateCoords(side);
+  for (const raw of allCandidates) {
     const clamped = clampToBounds(raw.x, raw.y, cardW, cardH, bounds, margin);
     const area = intersectionArea({ x: clamped.x, y: clamped.y, w: cardW, h: cardH }, hole);
     if (area < minOverlap) {
@@ -156,181 +173,271 @@ export function getTourSteps(language: Language): TourStepMeta[] {
   const isVi = language === "vi";
   return [
     {
-      id: "api-key",
+      id: "api-get",
+      groupIndex: 1,
       tab: "settings",
-      selector: '[data-tour="settings-api-card"]',
+      selector: '[data-tour="settings-api-btn"], [data-tour="settings-api-card"]',
       placement: "right",
       icon: KeyRound,
       color: "#E05A47",
-      shortLabel: "API Key",
-      title: isVi ? "1. Kết nối Gemini API Key" : "1. Connect Gemini API Key",
+      shortLabel: isVi ? "Lấy Key" : "Get Key",
+      title: isVi ? "1. Lấy Gemini API Key miễn phí" : "1. Get a free Gemini API Key",
       what: isVi
-        ? "Chìa khoá giúp AI nghe trực tiếp âm thanh YouTube và chạy hoàn toàn trên máy bạn."
-        : "Your personal key lets AI listen directly to YouTube audio locally on your machine.",
+        ? "Bấm mở Google AI Studio, đăng nhập Gmail rồi làm theo 4 ảnh khoanh đỏ bên dưới:"
+        : "Open Google AI Studio, sign in with Gmail, and follow the 4 circled screenshots below:",
+      visual: "api-key-guide",
       steps: isVi
         ? [
-            "Bấm «Lấy API Key miễn phí» bên trên ô nhập, đăng nhập Gmail và tạo key.",
-            "Dán mã vào ô Gemini API Key rồi bấm Lưu cài đặt ở cuối trang.",
+            "Xem lần lượt 4 ảnh (① → ② → ③ → ④) để biết chính xác nút cần bấm.",
+            "Copy xong đoạn mã (AIzaSy...) thì quay lại app và bấm «Tiếp».",
           ]
         : [
-            "Click «Get free API Key» above the input, sign in with Gmail, and create a key.",
-            "Paste it into Gemini API Key and click Save settings below.",
+            "Flip through all 4 screenshots (① → ② → ③ → ④) to see each exact button.",
+            "Once copied (AIzaSy...), return here and click «Next».",
           ],
       bestTip: isVi
-        ? "App tự động chọn model tối ưu cho từng việc và tự đổi sang model dự phòng khi quá tải — bạn chỉ cần dán 1 Key miễn phí."
-        : "Models are routed automatically per task with instant failover — just paste 1 free key, no manual model picking needed.",
+        ? "Cửa sổ hướng dẫn này sẽ luôn giữ nguyên kể cả khi bạn chuyển sang trình duyệt lấy Key."
+        : "This guide stays open even when you switch to your browser to copy the key.",
       actionUrl: `https://aistudio.google.com/apikey?hl=${isVi ? "vi" : "en"}`,
-      actionText: isVi ? "Lấy API Key miễn phí" : "Get free API Key",
+      actionText: isVi ? "Mở Google AI Studio" : "Open Google AI Studio",
     },
     {
-      id: "onboarding-dna",
+      id: "api-paste",
+      groupIndex: 2,
+      subIndex: 0,
+      subCount: 2,
+      tab: "settings",
+      selector: '[data-tour="settings-api-input"], [data-tour="settings-api-card"]',
+      placement: "right",
+      icon: KeyRound,
+      color: "#D98A2B",
+      shortLabel: isVi ? "Dán & Lưu" : "Paste & Save",
+      title: isVi ? "2.0 Dán API Key vào ô nhập" : "2.0 Paste your API Key",
+      what: isVi
+        ? "Bấm trực tiếp vào ô đang khoanh vùng để dán đoạn mã vừa sao chép."
+        : "Click directly inside the highlighted box to paste your copied key.",
+      steps: isVi
+        ? [
+            "Bấm vào ô «AIzaSy...» đang sáng rồi dán (Cmd+V trên Mac / Ctrl+V trên Windows).",
+            "Dán xong, bấm nút «Tiếp» bên dưới để sang bước lưu.",
+          ]
+        : [
+            "Click the highlighted «AIzaSy...» input and paste (Cmd+V / Ctrl+V).",
+            "Once pasted, click «Next» below to save it.",
+          ],
+      bestTip: isVi
+        ? "Key chỉ lưu cục bộ trên máy bạn, không gửi qua bất kỳ máy chủ trung gian nào."
+        : "Your key stays 100% local on your machine with no middleman server.",
+    },
+    {
+      id: "api-save",
+      groupIndex: 2,
+      subIndex: 1,
+      subCount: 2,
+      tab: "settings",
+      selector: '[data-tour="settings-save-btn"], [data-tour="settings-api-card"]',
+      placement: "right",
+      icon: KeyRound,
+      color: "#D98A2B",
+      shortLabel: isVi ? "Dán & Lưu" : "Paste & Save",
+      title: isVi ? "2.1 Bấm «Lưu cài đặt»" : "2.1 Click «Save settings»",
+      what: isVi
+        ? "Lưu lại mã vừa dán để kích hoạt AI ngay (hướng dẫn vẫn giữ nguyên, không tự tắt)."
+        : "Save your pasted key to activate AI (this tutorial stays open).",
+      steps: isVi
+        ? [
+            "Bấm thẳng vào nút «Lưu cài đặt» đang được khoanh vùng màu cam.",
+            "Thấy hiện «Đã lưu!» là xong bước 2 — bấm «Tiếp» để qua bước 3.",
+          ]
+        : [
+            "Click the highlighted «Save settings» button directly.",
+            "Once you see «Saved!», click «Next» to continue to Step 3.",
+          ],
+      bestTip: isVi
+        ? "App tự chọn model Gemini mới nhất cho tài khoản của bạn và tự đổi dự phòng khi server bận."
+        : "The app auto-picks the newest available Gemini model and handles failover automatically.",
+    },
+    {
+      id: "tools-ready",
+      groupIndex: 3,
+      tab: "settings",
+      selector: '[data-tour="settings-tools-card"]',
+      placement: "right",
+      icon: Wrench,
+      color: "#4E8B6E",
+      shortLabel: isVi ? "Công cụ" : "Tools",
+      title: isVi ? "3. Công cụ âm thanh (Đã cài sẵn)" : "3. Audio Tools (Built-in)",
+      what: isVi
+        ? "yt-dlp và ffmpeg đã tích hợp sẵn — bạn không cần cài thêm gì."
+        : "yt-dlp and ffmpeg come pre-bundled — zero manual setup required.",
+      steps: isVi
+        ? [
+            "Cả 2 dòng hiện «OK» là sẵn sàng nghe nhạc ngay.",
+            "Nếu sau này YouTube đổi thuật toán, chỉ cần bấm «Cập nhật yt-dlp» tại đây.",
+          ]
+        : [
+            "Both showing «OK» means you're ready to go.",
+            "If YouTube ever changes later, just click «Update yt-dlp» right here.",
+          ],
+      bestTip: isVi
+        ? "Nếu gặp lỗi YouTube 429, chọn trình duyệt đã đăng nhập YouTube ở dòng «YouTube Cookies»."
+        : "If YouTube rate-limits (429), pick a logged-in browser under «YouTube Cookies».",
+    },
+    {
+      id: "onboarding-open",
+      groupIndex: 4,
+      tab: "settings",
+      selector: '[data-tour="sidebar-onboarding"], [data-tour="nav-profile"]',
+      placement: "right",
+      icon: Sparkles,
+      color: "#D98A2B",
+      shortLabel: isVi ? "Mở tạo gu" : "Setup DNA",
+      title: isVi ? "4. Bấm vào «Thiết lập gu»" : "4. Open «Taste Setup»",
+      what: isVi
+        ? "Xong phần cài đặt! Bước tiếp theo là dạy AI hiểu đôi tai của bạn."
+        : "Setup done! Next, teach AI what your ears love and hate.",
+      steps: isVi
+        ? [
+            "Bấm nút đang được khoanh vùng ở cột bên trái để vào trình thiết lập 3 bước.",
+            "Bước 1 chọn ngôn ngữ nhạc & kéo trọng số (Melody / Beat / Vocal / Lyric) theo thứ bạn để ý nhất.",
+          ]
+        : [
+            "Click the highlighted button on the left sidebar to enter the 3-step wizard.",
+            "Step 1 sets preferred languages and priority weights (Melody / Beat / Vocal / Lyric).",
+          ],
+      bestTip: isVi
+        ? "Nếu bạn ưu tiên giai điệu & beat hơn lời, kéo Melody + Beat cao lên để AI chấm sát tai hơn."
+        : "If you care more about groove than lyrics, weight Melody + Beat higher.",
+    },
+    {
+      id: "onboarding-fill",
+      groupIndex: 5,
       tab: "onboarding",
       selector: '[data-tour="onboarding-liked"]',
       placement: "right",
       icon: Sparkles,
-      color: "#D98A2B",
-      shortLabel: isVi ? "Gu gốc" : "Taste DNA",
-      title: isVi ? "2. Thiết lập Gu gốc (Core DNA)" : "2. Build Core Taste DNA",
+      color: "#E05A47",
+      shortLabel: isVi ? "Điền gu" : "Fill DNA",
+      title: isVi ? "5. Cách điền để AI lọc chuẩn nhất" : "5. Best Inputs for Sharp Filtering",
       what: isVi
-        ? "Dạy AI tiêu chuẩn chất lượng chung của đôi tai bạn và những thứ tuyệt đối phải loại (Veto)."
-        : "Teaches AI your baseline ear standards and global Veto rules.",
+        ? "Đầu vào càng rõ ràng, AI bắt trúng gu ngay lần tìm nhạc đầu tiên."
+        : "Clearer examples make AI nail your taste on the very first hunt.",
       steps: isVi
         ? [
-            "Dán 3–5 link YouTube bài bạn cực thích ở đây (dán nhiều dòng sẽ tự tách).",
-            "Kéo xuống thêm 1–2 bài ghét và chọn thẻ Veto nếu muốn AI né triệt để.",
+            "Bài thích (3–5 bài): gõ tên tìm nhanh hoặc dán link YouTube, rồi tick 1–2 thẻ lý do nhanh.",
+            "Hard Veto: chỉ chọn thứ khiến bạn tắt nhạc ngay (VD: Vinahouse, Rap gắt); thứ không thích nhẹ để ở Soft Dislike.",
           ]
         : [
-            "Paste 3–5 YouTube links you love (multi-line paste splits automatically).",
-            "Scroll down to add 1–2 disliked tracks and global Veto chips.",
+            "Liked (3–5 tracks): search by title or paste YouTube links, then tap 1–2 quick reason chips.",
+            "Hard Veto: reserve for instant deal-breakers; put mild dislikes under Soft Dislike.",
           ],
       bestTip: isVi
-        ? "Đừng chỉ dán link trần: bấm thêm 1–2 thẻ chọn nhanh (VD: Hook cuốn 10s đầu, Vocal ấm) và ghi 1 câu ngắn lý do để AI bắt trúng gu ngay lần đầu."
-        : "Don't paste bare links alone: tap 1–2 quick chips and write a 1-line note explaining why so AI nails your taste on the first build.",
+        ? "Ghi thêm 1 dòng ngắn (VD: «hook cuốn 10s đầu, vocal ấm») giúp AI hiểu sâu gấp đôi so với dán link trần."
+        : "Adding a 1-line note (e.g. «catchy 10s hook, warm vocal») doubles AI accuracy over bare links.",
     },
     {
       id: "playlists",
+      groupIndex: 6,
       tab: "onboarding",
       selector: '[data-tour="sidebar-playlists"]',
       placement: "right",
       icon: ListMusic,
       color: "#4E8B6E",
       shortLabel: "Playlist",
-      title: isVi ? "3. Tạo Playlist theo từng mood" : "3. Create Mood Playlists",
+      title: isVi ? "6. Tạo Playlist theo từng mood" : "6. Mood Playlists",
       what: isVi
-        ? "Mỗi Playlist là một không gian nghe riêng biệt (Chill đêm, Workout, Ballad, Remix...) với bộ lọc riêng."
-        : "Each Playlist is a dedicated taste space (Late Night, Workout, Ballad, Remix...) with its own filter.",
+        ? "Tách riêng từng mood (Chill đêm, Đi đường, Workout...) để không bị trộn thể loại."
+        : "Separate moods (Late Night, Drive, Workout...) so genres never clash.",
       steps: isVi
         ? [
-            "Bấm dấu + ở đây để đặt tên, chọn màu và bật Khám phá nếu muốn tìm nghệ sĩ mới.",
-            "Trong trang Playlist, bạn có thể tạo ADN riêng chỉ dành cho thể loại đó.",
+            "Bấm dấu + để tạo Playlist và đặt tên mood rõ ràng.",
+            "Mỗi Playlist có thể tạo ADN riêng mà vẫn giữ Veto chung từ Gu gốc.",
           ]
         : [
-            "Click + here to name it, pick a color, and toggle Explore for fresh artists.",
-            "Inside any Playlist, you can build a dedicated Playlist DNA for that genre.",
+            "Click + to create a Playlist with one clear mood.",
+            "Each Playlist can have its own DNA while inheriting Core Vetos.",
           ],
       bestTip: isVi
-        ? "Mỗi Playlist chỉ nên tập trung 1 vibe rõ ràng. Playlist DNA lo thể loại/mood riêng, còn Gu gốc lo chất lượng & Veto chung."
-        : "Keep 1 clear mood per Playlist. Playlist DNA handles genre/vibe while Core DNA guards quality & Vetos.",
+        ? "Mỗi Playlist chỉ nên theo 1 vibe cụ thể thay vì gộp tất cả nhạc vào chung 1 chỗ."
+        : "Keep 1 distinct vibe per Playlist instead of mixing unrelated genres together.",
     },
     {
       id: "discover",
+      groupIndex: 7,
       tab: "discover",
       selector: '[data-tour="discover-hunt"]',
       placement: "bottom",
       icon: Compass,
       color: "#3B6FD4",
       shortLabel: isVi ? "Tìm nhạc" : "Discover",
-      title: isVi ? "4. Khám phá & Viết Prompt tìm nhạc" : "4. Discover & Write Prompts",
+      title: isVi ? "7. Tìm nhạc & Viết Prompt 1 dòng" : "7. Discover & 1-Line Prompts",
       what: isVi
-        ? "AI kết hợp YouTube Radio Mix từ bài hạt giống và tìm kiếm thông minh, nghe âm thanh thật để lọc ra 5 bài hợp tai."
-        : "Blends Seed YouTube Mixes with smart search, listens to real audio, and curates 5 matching tracks.",
+        ? "AI tự tìm bài liên quan, nghe trực tiếp âm thanh thật và chỉ giữ lại 5 bài đạt chuẩn."
+        : "AI fetches candidates, auditions real audio, and keeps 5 matching tracks.",
       steps: isVi
         ? [
-            "Chọn Playlist ở trên, gõ cảm giác muốn nghe vào ô này rồi bấm Tìm nhạc.",
-            "Bài dưới 6.5 điểm hoặc dính Veto bị loại tự động và app tự tìm bù đủ 5 bài.",
+            "Chọn Playlist ở trên, gõ cảm giác muốn nghe rồi bấm Tìm nhạc.",
+            "Bài dưới 6.5 điểm hoặc dính Veto tự bị loại và tìm bù tự động.",
           ]
         : [
-            "Pick a Playlist above, describe the vibe here, and click Discover.",
-            "Tracks under 6.5 or hitting a Veto are dropped and auto-replaced up to 5.",
+            "Pick a Playlist above, describe the vibe, and click Discover.",
+            "Tracks under 6.5 or hitting a Veto are auto-dropped and replaced.",
           ],
       bestTip: isVi
-        ? "Công thức Prompt chuẩn: [Thể loại / Mood] + [Vocal & Beat] + [Điều cần tránh]. VD: «Nhạc Việt UK Garage nhẹ, vocal nữ trong, vào nhịp nhanh 10s đầu, tránh rap gắt»."
-        : "Prompt formula: [Genre / Mood] + [Vocal & Beat] + [What to avoid]. E.g. «Soft UK Garage, airy female vocal, fast 10s hook, avoid harsh rap».",
+        ? "Công thức chuẩn: [Thể loại/Mood] + [Vocal & Beat] + [Tránh gì]. VD: «UK Garage nhẹ, vocal nữ trong, tránh rap gắt»."
+        : "Formula: [Genre/Mood] + [Vocal & Beat] + [Avoid]. E.g. «Soft UK Garage, airy female vocal, no harsh rap».",
     },
     {
       id: "evaluate",
+      groupIndex: 8,
       tab: "evaluate",
       selector: '[data-tour="evaluate-box"]',
       placement: "bottom",
       icon: SlidersHorizontal,
       color: "#9A67EA",
       shortLabel: isVi ? "Nuôi gu" : "Evaluate",
-      title: isVi ? "5. Chấm điểm link & Nuôi gu thông minh" : "5. Batch Evaluate & Train AI",
+      title: isVi ? "8. Chấm điểm link & Nuôi gu AI" : "8. Evaluate Links & Train AI",
       what: isVi
-        ? "Dán tối đa 10 link YouTube để AI nghe trước, chấm điểm 1–10 và đánh dấu đoạn hay/dở."
-        : "Paste up to 10 YouTube links for AI to audition, score 1–10, and mark key moments.",
+        ? "Dán link YouTube bất kỳ (tối đa 10 bài) để AI nghe trước và đánh dấu đoạn hay nhất."
+        : "Paste up to 10 YouTube links for AI to audition and mark best moments.",
       steps: isVi
         ? [
-            "Chọn lọc theo Gu gốc hoặc một Playlist cụ thể ở góc trên bên phải.",
-            "Lịch sử bên dưới mặc định thu gọn 1 dòng — có ô tìm kiếm & lọc nhanh.",
+            "Bấm vào mốc giờ trên thẻ bài hoặc chấm màu trên thanh phát để nhảy thẳng vào hook/drop.",
+            "Nếu AI chấm lệch tai bạn, chỉnh lại điểm kèm 1 dòng ngắn để AI tự học.",
           ]
         : [
-            "Evaluate against Core DNA or any specific Playlist at the top-right.",
-            "History below defaults to compact 1-line rows with instant search & filters.",
+            "Click timestamp chips or player dots to jump straight into hooks/drops.",
+            "If AI misses your taste, override the score with a 1-line note so it learns.",
           ],
       bestTip: isVi
-        ? "Khi bạn chấm lại điểm thật khác với AI kèm 1 dòng ghi chú ngắn (VD: «drop 0:45 cuốn»), AI tự tiến hóa hồ sơ để các đợt sau sát tai hơn."
-        : "Whenever your rating differs from AI's, add a 1-line note (e.g. «clean 0:45 drop») so AI evolves your profile for sharper future hunts.",
+        ? "Mỗi lần bạn chỉnh điểm kèm lý do ngắn, hồ sơ gu sẽ tự tinh chỉnh để các đợt sau chính xác hơn."
+        : "Overriding scores with short notes steadily sharpens future hunts.",
     },
     {
-      id: "player",
+      id: "widget-controls",
+      groupIndex: 9,
       tab: "discover",
-      selector: '[data-tour="bottom-player"]',
-      placement: "top",
-      icon: PlayCircle,
-      color: "#E05A47",
-      shortLabel: isVi ? "Nghe thử" : "Player",
-      title: isVi ? "6. Trình phát nhạc & Nhảy mốc hay" : "6. Player & Highlight Jumps",
-      what: isVi
-        ? "Thanh phát nhạc cố định dưới đáy giúp nghe thử ngay trong app mà không cần mở tab YouTube."
-        : "Persistent bottom player lets you audition tracks inside the app without leaving.",
-      steps: isVi
-        ? [
-            "Bấm vào các chấm tròn màu trên thanh tua hoặc mốc giờ trên thẻ bài để nhảy thẳng tới hook/drop.",
-            "Kéo thanh âm lượng bên phải tới mức dễ chịu cho tai của bạn.",
-          ]
-        : [
-            "Click colored dots on the seek bar or timestamp chips on cards to jump to hooks/drops.",
-            "Adjust the volume slider on the right to your comfort level.",
-          ],
-      bestTip: isVi
-        ? "Âm lượng lần đầu mở mặc định 10% để không bị giật mình; mọi mức bạn chỉnh đều được tự động lưu cho các lần mở app sau."
-        : "First-launch volume starts safely at 10% and automatically remembers every adjustment across sessions.",
-    },
-    {
-      id: "footer",
-      tab: "discover",
-      selector: '[data-tour="sidebar-footer"]',
+      selector: '[data-tour="sidebar-widget-btn"], [data-tour="sidebar-footer"]',
       placement: "right",
       icon: Disc3,
       color: "#4E8B6E",
-      shortLabel: isVi ? "Tiện ích" : "Controls",
-      title: isVi ? "7. Quota AI, Widget & Xem lại hướng dẫn" : "7. Quota, Widget & Replay",
+      shortLabel: "Widget",
+      title: isVi ? "9. Bật/tắt Vinyl Widget & Xem lại" : "9. Vinyl Widget & Replay",
       what: isVi
-        ? "Cụm điều khiển góc dưới trái theo dõi trạng thái hệ thống, quota miễn phí trong ngày và các nút nhanh."
-        : "Bottom-left controls show system readiness, daily free quota usage, and quick toggles.",
+        ? "Biểu tượng đĩa than góc dưới trái dùng để bật/tắt trình phát nổi mini trên màn hình."
+        : "The vinyl icon at bottom-left toggles the floating mini player widget.",
       steps: isVi
         ? [
-            "Chấm xanh là sẵn sàng; thanh số liệu bấm vào để xem chi tiết token đã dùng hôm nay.",
-            "Biểu tượng đĩa than bật/tắt Vinyl Widget nổi gọn (mặc định tắt); nút Sáng/Tối đổi giao diện.",
+            "Mặc định khi mới tải app Widget sẽ ẩn — bấm nút đĩa than này để bật hoặc tắt bất kỳ lúc nào.",
+            "App tự nhớ lựa chọn cuối cùng của bạn cho lần mở sau; nút «Hướng dẫn» ngay dưới để mở lại chỉ dẫn này.",
           ]
         : [
-            "Green dot means Ready; click the usage pill to inspect today's token & request stats.",
-            "The vinyl icon toggles the floating Vinyl Widget (off by default); theme button switches Light/Dark.",
+            "The Widget starts hidden by default — click this vinyl icon anytime to toggle it on/off.",
+            "Your last choice is remembered across restarts; click «Tutorial» below to replay anytime.",
           ],
       bestTip: isVi
-        ? "Bất cứ lúc nào muốn xem lại hướng dẫn động này, chỉ cần bấm nút «Hướng dẫn» ở ngay góc dưới này!"
-        : "Whenever you want to replay this interactive tour, just click the «Tutorial» button right in this corner!",
+        ? "Âm lượng lần đầu mặc định 10% chống giật mình và tự nhớ mức bạn chỉnh."
+        : "First-launch volume starts safely at 10% and remembers every adjustment.",
     },
   ];
 }

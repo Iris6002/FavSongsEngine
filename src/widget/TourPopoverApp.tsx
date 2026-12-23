@@ -44,9 +44,7 @@ export function TourPopoverApp() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        window.favSongsDesktop?.sendTourAction?.({ type: "close" });
-      } else if (e.key === "ArrowRight") {
+      if (e.key === "ArrowRight") {
         window.favSongsDesktop?.sendTourAction?.({ type: "next" });
       } else if (e.key === "ArrowLeft") {
         window.favSongsDesktop?.sendTourAction?.({ type: "prev" });

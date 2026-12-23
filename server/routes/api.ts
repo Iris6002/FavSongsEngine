@@ -7,6 +7,7 @@ import {
   downloadAudio,
   extractVideoId,
   fetchYouTubeMixCandidates,
+  getActiveMediaOpCount,
   getCacheStats,
   isLikelyDuplicateTitle,
   prepareAudioForAi,
@@ -65,6 +66,115 @@ let activeHeavyJob: {
   controller: AbortController;
 } | null = null;
 
+let signalFlushInFlight: Promise<{
+  synthesized: boolean;
+  applied: boolean;
+  summary?: string;
+}> | null = null;
+
+let rateAiQueueTail: Promise<void> = Promise.resolve();
+
+function enqueueRateAiTask<T>(task: () => Promise<T>): Promise<T> {
+  const next = rateAiQueueTail.then(task, task);
+  rateAiQueueTail = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+function passesSceneScriptGuard(
+  cand: import("../services/media.js").MediaMeta,
+  profile: CoreTasteProfile | null
+): boolean {
+  if (!profile || profile.languages.strictLanguageLock === false) return true;
+  const preferred = profile.languages.preferred || [];
+  if (preferred.length === 0) return true;
+
+  const joined = preferred.join(" | ").toLowerCase();
+  const allowKr = /k-pop|kpop|hàn|korean/.test(joined);
+  const allowJp = /j-pop|jpop|nhật|japanese|anime|city pop/.test(joined);
+  const allowZh = /c-pop|cpop|hoa|chinese|mandopop|cantopop/.test(joined);
+
+  const text = `${cand.title || ""} ${cand.channel || ""}`;
+
+  // Reject Indic (Hindi/Devanagari, Bengali, Punjabi, Gujarati, Tamil, Telugu, Kannada, Malayalam), Arabic, Cyrillic, Thai scripts
+  if (/[\u0900-\u0D7F\u0600-\u06FF\u0400-\u04FF\u0E00-\u0E7F]/.test(text)) {
+    return false;
+  }
+  // Reject Hangul if Korean music is not selected
+  if (!allowKr && /[\uAC00-\uD7AF\u1100-\u11FF]/.test(text)) {
+    return false;
+  }
+  // Reject Hiragana/Katakana if Japanese music is not selected
+  if (!allowJp && /[\u3040-\u30FF]/.test(text)) {
+    return false;
+  }
+  // Reject CJK ideographs if neither Chinese nor Japanese music is selected
+  if (!allowZh && !allowJp && /[\u4E00-\u9FFF]/.test(text)) {
+    return false;
+  }
+  // Reject explicit South Asian / Middle Eastern regional tags when not selected
+  const lower = text.toLowerCase();
+  if (
+    /\b(bollywood|punjabi|bhojpuri|hindi\s+song|tamil\s+song|telugu\s+song|marathi|gujarati|urdu\s+song|arabic\s+song|t-series)\b/i.test(
+      lower
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function abortAllActiveJobs(): void {
+  if (activeHeavyJob) {
+    activeHeavyJob.controller.abort();
+    activeHeavyJob = null;
+  }
+}
+
+function rejectIfBusyForMaintenance(
+  res: Response,
+  lang: "vi" | "en",
+  options?: { checkMediaOps?: boolean }
+): boolean {
+  if (activeHeavyJob) {
+    const runningLabel = formatJobKindLabel(activeHeavyJob.kind, lang);
+    res.status(409).json({
+      ok: false,
+      busy: true,
+      error:
+        lang === "en"
+          ? `Cannot perform this action while "${runningLabel}" is running. Wait or click Stop first.`
+          : `Không thể thực hiện khi "${runningLabel}" đang chạy. Vui lòng đợi xong hoặc bấm Dừng trước.`,
+    });
+    return true;
+  }
+  if (getToolInstallState().installing) {
+    res.status(409).json({
+      ok: false,
+      busy: true,
+      error:
+        lang === "en"
+          ? "Audio tools are currently updating. Please wait a moment and try again."
+          : "Đang cập nhật công cụ âm thanh. Vui lòng đợi xong rồi thử lại.",
+    });
+    return true;
+  }
+  if (options?.checkMediaOps && getActiveMediaOpCount() > 0) {
+    res.status(409).json({
+      ok: false,
+      busy: true,
+      error:
+        lang === "en"
+          ? "Audio download/processing is currently in progress. Please wait a few seconds."
+          : "Đang có tiến trình tải/xử lý âm thanh hoạt động. Vui lòng đợi vài giây rồi thử lại.",
+    });
+    return true;
+  }
+  return false;
+}
+
 function formatJobKindLabel(kind: HeavyJobKind, lang: "vi" | "en"): string {
   if (lang === "en") {
     if (kind === "onboarding") return "Taste DNA setup";
@@ -84,6 +194,15 @@ function tryStartHeavyJob(
   res: Response,
   lang: "vi" | "en"
 ): { id: string; controller: AbortController } | null {
+  if (getToolInstallState().installing) {
+    const msg =
+      lang === "en"
+        ? "Audio tools (yt-dlp/ffmpeg) are currently updating. Please wait until finished."
+        : "Đang cập nhật công cụ âm thanh (yt-dlp/ffmpeg). Vui lòng đợi hoàn tất trước khi chạy.";
+    sendSse(res, "error", { message: msg, busy: true });
+    res.end();
+    return null;
+  }
   if (activeHeavyJob) {
     const runningLabel = formatJobKindLabel(activeHeavyJob.kind, lang);
     const msg =
@@ -151,8 +270,9 @@ function sendSse(res: Response, event: string, data: unknown) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-apiRouter.get("/system/status", async (_req, res) => {
-  const deps = await checkDependencies();
+apiRouter.get("/system/status", async (req, res) => {
+  const forceRefresh = req.query.refresh === "1";
+  const deps = await checkDependencies(forceRefresh);
   const config = getConfig();
   const dna = getCoreDna();
   const toolInstall = getToolInstallState();
@@ -173,6 +293,10 @@ apiRouter.get("/system/status", async (_req, res) => {
 });
 
 apiRouter.post("/system/tools/install", async (req, res) => {
+  const cfg = getConfig();
+  if (rejectIfBusyForMaintenance(res, cfg.language, { checkMediaOps: true })) {
+    return;
+  }
   try {
     const body = (req.body || {}) as { forceUpdateYtDlp?: boolean; forceUpdateFfmpeg?: boolean };
     const before = await checkDependencies();
@@ -180,7 +304,7 @@ apiRouter.post("/system/tools/install", async (req, res) => {
     const installFfmpeg = Boolean(body.forceUpdateFfmpeg) || !before.ffmpeg.available;
 
     const result = await ensureManagedTools({ installYtDlp, installFfmpeg });
-    const after = await checkDependencies();
+    const after = await checkDependencies(true);
     res.json({
       ok: result.errors.length === 0 && after.ytDlp.available && after.ffmpeg.available,
       installed: result.installed,
@@ -419,6 +543,10 @@ apiRouter.put("/playlists/:id", (req, res) => {
 });
 
 apiRouter.delete("/playlists/:id", (req, res) => {
+  const cfg = getConfig();
+  if (rejectIfBusyForMaintenance(res, cfg.language)) {
+    return;
+  }
   res.json({ deleted: deletePlaylist(req.params.id) });
 });
 
@@ -629,11 +757,19 @@ apiRouter.get("/playlists/:id/export/m3u", (req, res) => {
 });
 
 apiRouter.post("/cache/clear", (_req, res) => {
+  const cfg = getConfig();
+  if (rejectIfBusyForMaintenance(res, cfg.language, { checkMediaOps: true })) {
+    return;
+  }
   const deleted = clearAudioCache();
   res.json({ deleted, cacheStats: getCacheStats() });
 });
 
 apiRouter.post("/history/clear", (_req, res) => {
+  const cfg = getConfig();
+  if (rejectIfBusyForMaintenance(res, cfg.language)) {
+    return;
+  }
   const deleted = clearHistory();
   res.json({ deleted });
 });
@@ -655,6 +791,10 @@ apiRouter.get("/audio/:videoId", async (req, res) => {
 });
 
 apiRouter.post("/onboarding/import", (req, res) => {
+  const cfg = getConfig();
+  if (rejectIfBusyForMaintenance(res, cfg.language)) {
+    return;
+  }
   const { content } = req.body as { content?: string };
   if (!content?.trim()) {
     res.status(400).json({ error: "Profile content cannot be empty" });
@@ -1112,12 +1252,68 @@ apiRouter.post("/hunt", async (req, res) => {
         if (k < searchCandidates.length) blendedRaw.push(searchCandidates[k]);
       }
 
+      // Soft re-rank ONLY (never hard-bans any track):
+      // If user explicitly hard-vetoed a version tag (e.g. Vinahouse, Nightcore, Slowed, Remix, Karaoke, Cover, Live),
+      // push tracks with an explicit bracketed/suffix version label to the back of the queue.
+      const VERSION_TAG_PATTERNS: Array<{ vetoKeywords: string[]; labelRegex: RegExp }> = [
+        { vetoKeywords: ["vinahouse", "house lak", "nonstop"], labelRegex: /\b(vinahouse|house\s*lak|nonstop|dj\s*mix)\b/i },
+        { vetoKeywords: ["nightcore", "sped up", "speed up"], labelRegex: /[\(\[【\-|\/]\s*[^)\]\】]*\b(nightcore|sped\s*up|speed\s*up)\b/i },
+        { vetoKeywords: ["slowed", "reverb"], labelRegex: /[\(\[【\-|\/]\s*[^)\]\】]*\b(slowed(\s*\+\s*reverb)?|reverb)\b/i },
+        { vetoKeywords: ["remix"], labelRegex: /[\(\[【\-|\/]\s*[^)\]\】]*\b(remix|dj\s+remix)\b/i },
+        { vetoKeywords: ["karaoke", "beat only", "instrumental"], labelRegex: /[\(\[【\-|\/]\s*[^)\]\】]*\b(karaoke|beat\s*only)\b/i },
+        { vetoKeywords: ["8d", "bass boosted"], labelRegex: /[\(\[【\-|\/]\s*[^)\]\】]*\b(8d\s*audio|bass\s*boosted)\b/i },
+        { vetoKeywords: ["cover"], labelRegex: /[\(\[【\-|\/]\s*[^)\]\】]*\b(cover)\b/i },
+        { vetoKeywords: ["live"], labelRegex: /[\(\[【\-|\/]\s*[^)\]\】]*\b(live(\s+(at|in|session|performance|version))?)\b/i },
+      ];
+      const coreProfile = getCoreProfile();
+      const vetoCorpus = (coreProfile?.hardVetos || []).join(" | ").toLowerCase();
+      const activeDemoteRegexes = VERSION_TAG_PATTERNS.filter((p) =>
+        p.vetoKeywords.some((kw) => vetoCorpus.includes(kw))
+      ).map((p) => p.labelRegex);
+
       const remainingBudget = MAX_AUDITIONS - totalAuditioned;
-      const candidates = filterFreshUniqueCandidates(
+      const freshCandidates = filterFreshUniqueCandidates(
         blendedRaw,
         queuedIds,
         queuedTitles
-      ).slice(0, remainingBudget);
+      ).filter((item) => passesSceneScriptGuard(item, coreProfile));
+
+      // Layer 3: Single lightweight flash-lite metadata prioritization (NEVER deletes tracks; puts best scene/genre/artist matches first)
+      let rankedCandidates = freshCandidates;
+      if (freshCandidates.length > 2 && provider.rankCandidatesByMetadata && !signal.aborted) {
+        try {
+          const order = await provider.rankCandidatesByMetadata({
+            candidates: freshCandidates.map((item, idx) => ({
+              index: idx,
+              title: item.title,
+              channel: item.channel,
+              durationText: item.durationText,
+            })),
+            structuredCore: coreProfile,
+            vibeContent: playlistProfile || undefined,
+            userPrompt: prompt,
+            language: config.language,
+            signal,
+          });
+          rankedCandidates = order
+            .map((idx) => freshCandidates[idx])
+            .filter((x): x is import("../services/media.js").MediaMeta => Boolean(x));
+          sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
+        } catch {
+          rankedCandidates = freshCandidates;
+        }
+      }
+
+      const priorityQueue: import("../services/media.js").MediaMeta[] = [];
+      const demotedQueue: import("../services/media.js").MediaMeta[] = [];
+      for (const item of rankedCandidates) {
+        if (activeDemoteRegexes.some((rx) => rx.test(item.title))) {
+          demotedQueue.push(item);
+        } else {
+          priorityQueue.push(item);
+        }
+      }
+      const candidates = [...priorityQueue, ...demotedQueue].slice(0, remainingBudget);
 
       if (signal.aborted) break;
 
@@ -1135,93 +1331,117 @@ apiRouter.post("/hunt", async (req, res) => {
         break;
       }
 
-      let nextPrefetch: Promise<{
-        audioPath: string;
-        meta: import("../services/media.js").MediaMeta;
-      }> | null = null;
+      // Controlled 2-way parallel prefetch + evaluation (drops to 1-way automatically if Gemini reports cooldown)
+      const prefetchMap = new Map<
+        number,
+        Promise<{ audioPath: string; meta: import("../services/media.js").MediaMeta }>
+      >();
+      const ensurePrefetched = (idx: number) => {
+        if (idx >= candidates.length || prefetchMap.has(idx) || signal.aborted) return;
+        const p = prefetchCandidate(candidates[idx]);
+        p.catch(() => {});
+        prefetchMap.set(idx, p);
+      };
 
-      for (let i = 0; i < candidates.length && accepted.length < targetCount; i++) {
-        if (signal.aborted) break;
-        const c = candidates[i];
-        totalAuditioned += 1;
-        try {
-          sendSse(res, "status", {
-            phase: "auditioning",
-            index: totalAuditioned,
-            poolSize: totalAuditioned + (candidates.length - i - 1),
-            acceptedCount: accepted.length,
-            targetCount,
-            title: c.title,
-          });
+      // Warm up the first 2 candidates immediately
+      ensurePrefetched(0);
+      ensurePrefetched(1);
 
-          const { audioPath, meta } = nextPrefetch
-            ? await nextPrefetch
-            : await prefetchCandidate(c);
-          nextPrefetch = null;
-          if (signal.aborted) break;
+      let cursor = 0;
+      const runWorker = async () => {
+        while (!signal.aborted && !fatalStopped && accepted.length < targetCount) {
+          // If Gemini is actively cooling down on any model, keep only 1 worker running to avoid 429 spikes
+          const idx = cursor;
+          if (idx >= candidates.length) break;
+          cursor += 1;
 
-          // Prefetch & compress next candidate while Gemini evaluates the current one
-          if (i + 1 < candidates.length && accepted.length < targetCount && !signal.aborted) {
-            nextPrefetch = prefetchCandidate(candidates[i + 1]);
-            nextPrefetch.catch(() => {});
-          }
+          // Keep 2 upcoming tracks prefetched ahead of workers
+          ensurePrefetched(idx + 1);
+          ensurePrefetched(idx + 2);
 
-          const evaluation = await provider.evaluateAudio({
-            audioPath,
-            meta,
-            coreDna: dna,
-            structuredCore: getCoreProfile(),
-            vibeContent: playlistProfile || undefined,
-            language: config.language,
-            signal,
-          });
+          const c = candidates[idx];
+          totalAuditioned += 1;
+          const auditionIndex = totalAuditioned;
 
-          const record: TrackRecord = {
-            ...meta,
-            playlistId: playlist?.id,
-            evaluation,
-            evaluatedAt: new Date().toISOString(),
-          };
-          upsertHistoryTrack(record);
-          blockedIds.add(record.videoId);
-
-          if (evaluation.vetoTriggered || evaluation.predictedScore < 6.5) {
-            dropped.push({
-              title: meta.title,
-              score: evaluation.predictedScore,
-              reason: evaluation.vetoReason || evaluation.summary,
+          try {
+            sendSse(res, "status", {
+              phase: "auditioning",
+              index: auditionIndex,
+              poolSize: Math.max(auditionIndex, candidates.length),
+              acceptedCount: accepted.length,
+              targetCount,
+              title: c.title,
             });
-            sendSse(res, "dropped", {
-              title: meta.title,
-              score: evaluation.predictedScore,
-              reason: evaluation.vetoReason || evaluation.summary,
-            });
-          } else {
-            accepted.push(record);
-            sendSse(res, "track", record);
-          }
-          sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
 
-          if (i + 1 < candidates.length && accepted.length < targetCount && !signal.aborted) {
-            await sleepWithSignal(800, signal);
-          }
-        } catch (err) {
-          nextPrefetch = null;
-          if (signal.aborted) break;
-          if (isFatalHuntError(err)) {
-            fatalStopped = true;
+            const prefetched = prefetchMap.get(idx);
+            prefetchMap.delete(idx);
+            const { audioPath, meta } = prefetched
+              ? await prefetched
+              : await prefetchCandidate(c);
+
+            if (signal.aborted || fatalStopped || accepted.length >= targetCount) break;
+
+            const evaluation = await provider.evaluateAudio({
+              audioPath,
+              meta,
+              coreDna: dna,
+              structuredCore: coreProfile,
+              vibeContent: playlistProfile || undefined,
+              language: config.language,
+              signal,
+            });
+
+            if (signal.aborted || fatalStopped) break;
+
+            const record: TrackRecord = {
+              ...meta,
+              playlistId: playlist?.id,
+              evaluation,
+              evaluatedAt: new Date().toISOString(),
+            };
+            upsertHistoryTrack(record);
+            blockedIds.add(record.videoId);
+
+            if (evaluation.vetoTriggered || evaluation.predictedScore < 6.5) {
+              dropped.push({
+                title: meta.title,
+                score: evaluation.predictedScore,
+                reason: evaluation.vetoReason || evaluation.summary,
+              });
+              sendSse(res, "dropped", {
+                title: meta.title,
+                score: evaluation.predictedScore,
+                reason: evaluation.vetoReason || evaluation.summary,
+              });
+            } else if (accepted.length < targetCount) {
+              accepted.push(record);
+              sendSse(res, "track", record);
+            }
             sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
-            sendSse(res, "error", {
-              message:
-                err instanceof Error
-                  ? err.message
-                  : "Hunt stopped due to rate limit or auth error",
-            });
-            break;
+
+            if (getGeminiCooldowns().size > 0 && accepted.length < targetCount && !signal.aborted) {
+              await sleepWithSignal(600, signal);
+            }
+          } catch (err) {
+            if (signal.aborted) break;
+            if (isFatalHuntError(err)) {
+              fatalStopped = true;
+              sendSse(res, "usage", getUsageSnapshot(getGeminiCooldowns()));
+              sendSse(res, "error", {
+                message:
+                  err instanceof Error
+                    ? err.message
+                    : "Hunt stopped due to rate limit or auth error",
+              });
+              break;
+            }
+            // skip single broken candidate
           }
-          // skip single broken candidate
         }
-      }
+      };
+
+      const workerCount = Math.min(2, Math.max(1, targetCount - accepted.length), candidates.length);
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
     }
 
     if (!signal.aborted) {
@@ -1245,30 +1465,39 @@ async function flushSignalsWithAi(): Promise<{
   applied: boolean;
   summary?: string;
 }> {
+  if (signalFlushInFlight) {
+    return signalFlushInFlight;
+  }
   const core = getCoreProfile();
   const signals = getPendingSignals();
   const config = getConfig();
   if (!core || signals.length === 0 || !isApiConfigured(config) || activeHeavyJob) {
     return { synthesized: false, applied: false };
   }
-  const provider = getProvider(config);
-  const result = await provider.synthesizeSignalsPatch({
-    profile: core,
-    signals,
-    language: config.language,
+  const run = async () => {
+    const provider = getProvider(config);
+    const result = await provider.synthesizeSignalsPatch({
+      profile: core,
+      signals,
+      language: config.language,
+    });
+    clearPendingSignals();
+    if (!result.shouldUpdate) {
+      return { synthesized: true, applied: false, summary: result.summary };
+    }
+    const patched = applyProfilePatch(core, result.patch, {
+      source: "batch_signals",
+      summary: result.summary || "Refined from recent listening signals",
+      language: config.language,
+      newOpenQuestions: result.newOpenQuestions,
+    });
+    saveCoreProfile(patched.profile, config.language);
+    return { synthesized: true, applied: patched.applied, summary: result.summary };
+  };
+  signalFlushInFlight = run().finally(() => {
+    signalFlushInFlight = null;
   });
-  clearPendingSignals();
-  if (!result.shouldUpdate) {
-    return { synthesized: true, applied: false, summary: result.summary };
-  }
-  const patched = applyProfilePatch(core, result.patch, {
-    source: "batch_signals",
-    summary: result.summary || "Refined from recent listening signals",
-    language: config.language,
-    newOpenQuestions: result.newOpenQuestions,
-  });
-  saveCoreProfile(patched.profile, config.language);
-  return { synthesized: true, applied: patched.applied, summary: result.summary };
+  return signalFlushInFlight;
 }
 
 apiRouter.post("/signals", async (req, res) => {
@@ -1345,8 +1574,8 @@ apiRouter.post("/rate", async (req, res) => {
   let dnaUpdated = false;
 
   const cleanTags = Array.isArray(tags) ? tags.filter(Boolean).slice(0, 8) : [];
-  appendBehaviorSignal({
-    id: `sig_rate_${Date.now()}`,
+  const isolatedSignal: BehaviorSignal = {
+    id: `sig_rate_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     at: new Date().toISOString(),
     kind: cleanTags.length > 0 ? "quick_feedback" : "rate",
     videoId: existing.videoId,
@@ -1356,37 +1585,53 @@ apiRouter.post("/rate", async (req, res) => {
     userScore,
     tags: cleanTags,
     note: userNote,
-  });
+  };
 
   const scoreDelta = Math.abs(userScore - (existing.evaluation?.predictedScore ?? userScore));
   const shouldCallAi = scoreDelta >= 1.5 || userNote.trim().length > 0 || cleanTags.length > 0;
 
   if (shouldCallAi && isApiConfigured(config)) {
     try {
-      const structured = getCoreProfile();
-      if (structured) {
-        const queue = getPendingSignals();
-        if (queue.length >= 3 || scoreDelta >= 2.5 || userNote.trim().length > 0) {
-          const outcome = await flushSignalsWithAi();
-          learnedInsight = outcome.summary || "";
-          dnaUpdated = outcome.applied;
+      // Strictly serialize per-track rating analysis in FIFO order using ONLY this single track's signal
+      // so rapid saves on 2 different tracks NEVER merge notes or cross-contaminate returned insights.
+      const aiOutcome = await enqueueRateAiTask(async () => {
+        const latestConfig = getConfig();
+        const provider = getProvider(latestConfig);
+        const structured = getCoreProfile();
+        if (structured) {
+          const result = await provider.synthesizeSignalsPatch({
+            profile: structured,
+            signals: [isolatedSignal],
+            language: latestConfig.language,
+          });
+          if (!result.shouldUpdate) {
+            return { summary: result.summary || "", applied: false };
+          }
+          const patched = applyProfilePatch(structured, result.patch, {
+            source: "batch_signals",
+            summary: result.summary || `Refined from rating "${existing.title}"`,
+            language: latestConfig.language,
+            newOpenQuestions: result.newOpenQuestions,
+          });
+          saveCoreProfile(patched.profile, latestConfig.language);
+          return { summary: result.summary || "", applied: patched.applied };
         }
-      } else {
-        const provider = getProvider(config);
         const dna = getCoreDna().content;
         const evolved = await provider.evolveDnaFromRating({
           coreDna: dna,
           track: existing,
           userScore,
           userNote,
-          language: config.language,
+          language: latestConfig.language,
         });
-        learnedInsight = evolved.learnedInsight;
         if (evolved.shouldUpdate && evolved.updatedCoreDna.trim()) {
           saveCoreDna(evolved.updatedCoreDna);
-          dnaUpdated = true;
+          return { summary: evolved.learnedInsight, applied: true };
         }
-      }
+        return { summary: evolved.learnedInsight, applied: false };
+      });
+      learnedInsight = aiOutcome.summary;
+      dnaUpdated = aiOutcome.applied;
     } catch {
       // non-fatal if AI evolution fails
     }

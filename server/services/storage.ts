@@ -39,6 +39,24 @@ const DEFAULT_CONFIG: AppConfig = {
   ytDlpCookiesBrowser: "",
 };
 
+let atomicWriteSeq = 0;
+
+export function atomicWriteFileSync(filePath: string, content: string): void {
+  ensureDir(path.dirname(filePath));
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${++atomicWriteSeq}`;
+  try {
+    fs.writeFileSync(tmpPath, content, "utf8");
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
+}
+
 function ensureDir(dir: string) {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -52,23 +70,23 @@ export function initStorage() {
   ensureDir(CACHE_DIR);
 
   if (!fs.existsSync(CONFIG_PATH)) {
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(DEFAULT_CONFIG, null, 2), "utf8");
+    atomicWriteFileSync(CONFIG_PATH, JSON.stringify(DEFAULT_CONFIG, null, 2));
   }
 
   if (!fs.existsSync(CORE_DNA_PATH)) {
-    fs.writeFileSync(CORE_DNA_PATH, "", "utf8");
+    atomicWriteFileSync(CORE_DNA_PATH, "");
   }
 
   if (!fs.existsSync(HISTORY_PATH)) {
-    fs.writeFileSync(HISTORY_PATH, "[]", "utf8");
+    atomicWriteFileSync(HISTORY_PATH, "[]");
   }
 
   if (!fs.existsSync(CHAT_PATH)) {
-    fs.writeFileSync(CHAT_PATH, "[]", "utf8");
+    atomicWriteFileSync(CHAT_PATH, "[]");
   }
 
   if (!fs.existsSync(SIGNALS_PATH)) {
-    fs.writeFileSync(SIGNALS_PATH, "[]", "utf8");
+    atomicWriteFileSync(SIGNALS_PATH, "[]");
   }
 
   // Clean up legacy auto-seeded empty default playlist from older app versions
@@ -128,7 +146,7 @@ export function saveConfig(partial: Partial<AppConfig>): AppConfig {
       ...(partial.openaiCompat || {}),
     },
   };
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(next, null, 2), "utf8");
+  atomicWriteFileSync(CONFIG_PATH, JSON.stringify(next, null, 2));
   return next;
 }
 
@@ -145,7 +163,7 @@ export function getCoreDna(): { content: string; filePath: string; updatedAt: st
 
 export function saveCoreDna(content: string): { content: string; filePath: string; updatedAt: string } {
   initStorage();
-  fs.writeFileSync(CORE_DNA_PATH, content, "utf8");
+  atomicWriteFileSync(CORE_DNA_PATH, content);
   return {
     content,
     filePath: CORE_DNA_PATH,
@@ -174,7 +192,7 @@ export function saveCoreProfile(
 ): { profile: CoreTasteProfile; content: string; filePath: string; updatedAt: string } {
   initStorage();
   const normalized = recalculateConfidence(profile, language);
-  fs.writeFileSync(CORE_DNA_JSON_PATH, JSON.stringify(normalized, null, 2), "utf8");
+  atomicWriteFileSync(CORE_DNA_JSON_PATH, JSON.stringify(normalized, null, 2));
   const compiled = compileProfileToMarkdown(normalized, language);
   const mdSaved = saveCoreDna(compiled);
   return {
@@ -207,13 +225,13 @@ export function appendBehaviorSignal(signal: BehaviorSignal): BehaviorSignal[] {
   );
   if (isDuplicate) return current;
   const next = [signal, ...current].slice(0, 40);
-  fs.writeFileSync(SIGNALS_PATH, JSON.stringify(next, null, 2), "utf8");
+  atomicWriteFileSync(SIGNALS_PATH, JSON.stringify(next, null, 2));
   return next;
 }
 
 export function clearPendingSignals(): void {
   initStorage();
-  fs.writeFileSync(SIGNALS_PATH, "[]", "utf8");
+  atomicWriteFileSync(SIGNALS_PATH, "[]");
 }
 
 function normalizePlaylist(raw: Partial<Playlist> & { id: string }): Playlist {
@@ -264,13 +282,13 @@ export function upsertHistoryTrack(track: TrackRecord): TrackRecord[] {
     list.unshift(track);
   }
   const trimmed = list.slice(0, 300);
-  fs.writeFileSync(HISTORY_PATH, JSON.stringify(trimmed, null, 2), "utf8");
+  atomicWriteFileSync(HISTORY_PATH, JSON.stringify(trimmed, null, 2));
   return trimmed;
 }
 
 export function clearHistory(): number {
   const count = getHistory().length;
-  fs.writeFileSync(HISTORY_PATH, "[]", "utf8");
+  atomicWriteFileSync(HISTORY_PATH, "[]");
   return count;
 }
 
@@ -339,7 +357,7 @@ export function createPlaylist(input: {
     createdAt: new Date().toISOString(),
     tracks: [],
   };
-  fs.writeFileSync(path.join(PLAYLISTS_DIR, `${id}.json`), JSON.stringify(playlist, null, 2), "utf8");
+  atomicWriteFileSync(path.join(PLAYLISTS_DIR, `${id}.json`), JSON.stringify(playlist, null, 2));
   return playlist;
 }
 
@@ -370,7 +388,7 @@ export function updatePlaylist(
 export function savePlaylist(playlist: Playlist): Playlist {
   const safeId = playlist.id.replace(/[^a-zA-Z0-9_-]/g, "");
   const filePath = path.join(PLAYLISTS_DIR, `${safeId}.json`);
-  fs.writeFileSync(filePath, JSON.stringify(playlist, null, 2), "utf8");
+  atomicWriteFileSync(filePath, JSON.stringify(playlist, null, 2));
   return playlist;
 }
 
@@ -393,6 +411,6 @@ export function getChatHistory(): ChatMessage[] {
 
 export function saveChatHistory(messages: ChatMessage[]): ChatMessage[] {
   const trimmed = messages.slice(-100);
-  fs.writeFileSync(CHAT_PATH, JSON.stringify(trimmed, null, 2), "utf8");
+  atomicWriteFileSync(CHAT_PATH, JSON.stringify(trimmed, null, 2));
   return trimmed;
 }

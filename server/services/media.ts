@@ -14,6 +14,17 @@ import {
 const execFileAsync = promisify(execFile);
 const MAX_CACHED_FILES = 30;
 
+let activeMediaOps = 0;
+const inFlightDownloads = new Map<string, Promise<{ audioPath: string; meta: MediaMeta }>>();
+const inFlightAiPreps = new Map<
+  string,
+  Promise<{ aiAudioPath: string; originalSec: number; clippedSec: number }>
+>();
+
+export function getActiveMediaOpCount(): number {
+  return activeMediaOps;
+}
+
 function discoverWindowsWingetPackageBins(localAppData: string): string[] {
   if (!localAppData) return [];
   const packagesDir = path.join(localAppData, "Microsoft", "WinGet", "Packages");
@@ -97,31 +108,60 @@ export interface DependencyStatus {
   ffmpeg: { available: boolean; version?: string; source?: ToolSource };
 }
 
-export async function checkDependencies(): Promise<DependencyStatus> {
-  ensureToolPath();
-  // Bundled standalone yt-dlp (PyInstaller) can take 15-20s on first cold launch
-  const timeout = 25000;
-  const checkOne = async (tool: "yt-dlp" | "ffmpeg", arg: string) => {
-    const resolved = resolveToolBinary(tool);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const { stdout } = await execFileAsync(resolved.command, [arg], {
-          timeout,
-          windowsHide: true,
-        });
-        const firstLine = stdout.split("\n")[0]?.trim();
-        return { available: true, version: firstLine, source: resolved.source };
-      } catch {
-        // Retry once in case of Windows PyInstaller / Defender cold-start timeout
+let cachedDependencies: DependencyStatus | null = null;
+let dependenciesCheckInFlight: Promise<DependencyStatus> | null = null;
+
+export function invalidateDependenciesCache(): void {
+  cachedDependencies = null;
+}
+
+export async function checkDependencies(force = false): Promise<DependencyStatus> {
+  if (!force && cachedDependencies?.ytDlp.available && cachedDependencies?.ffmpeg.available) {
+    return cachedDependencies;
+  }
+  if (!force && dependenciesCheckInFlight) {
+    return dependenciesCheckInFlight;
+  }
+
+  const run = async (): Promise<DependencyStatus> => {
+    ensureToolPath();
+    // Bundled standalone yt-dlp (PyInstaller) can take 10-20s on first cold launch
+    const timeout = 25000;
+    const checkOne = async (tool: "yt-dlp" | "ffmpeg", arg: string) => {
+      const primary = resolveToolBinary(tool);
+      const candidates: Array<{ command: string; source: ToolSource }> = [primary];
+      if (primary.source !== "system") {
+        candidates.push({ command: tool, source: "system" });
       }
-    }
-    return { available: false };
+      for (const cand of candidates) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const { stdout } = await execFileAsync(cand.command, [arg], {
+              timeout,
+              windowsHide: true,
+            });
+            const firstLine = stdout.split("\n")[0]?.trim();
+            return { available: true, version: firstLine, source: cand.source };
+          } catch {
+            // Retry once in case of PyInstaller / Defender cold-start timeout
+          }
+        }
+      }
+      return { available: false };
+    };
+    const [ytDlp, ffmpeg] = await Promise.all([
+      checkOne("yt-dlp", "--version"),
+      checkOne("ffmpeg", "-version"),
+    ]);
+    const result: DependencyStatus = { ytDlp, ffmpeg };
+    cachedDependencies = result;
+    return result;
   };
-  const [ytDlp, ffmpeg] = await Promise.all([
-    checkOne("yt-dlp", "--version"),
-    checkOne("ffmpeg", "-version"),
-  ]);
-  return { ytDlp, ffmpeg };
+
+  dependenciesCheckInFlight = run().finally(() => {
+    dependenciesCheckInFlight = null;
+  });
+  return dependenciesCheckInFlight;
 }
 
 function getYtDlpCookieArgs(): string[] {
@@ -319,14 +359,40 @@ export function formatDuration(sec: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+const AUDIO_EXTENSIONS = [".m4a", ".webm", ".opus", ".mp3"] as const;
+const AUDIO_EXT_REGEX = /\.(m4a|webm|opus|mp3)$/i;
+
+function isAudioCacheFile(name: string): boolean {
+  return AUDIO_EXT_REGEX.test(name);
+}
+
+function getAudioMimeType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".m4a" || ext === ".mp4") return "audio/mp4";
+  if (ext === ".webm") return "audio/webm";
+  if (ext === ".opus" || ext === ".ogg") return "audio/ogg";
+  return "audio/mpeg";
+}
+
 export function getCachedAudioPath(videoId: string): string {
-  return path.join(getCacheDir(), `${videoId}.mp3`);
+  const cacheDir = getCacheDir();
+  for (const ext of AUDIO_EXTENSIONS) {
+    const candidate = path.join(cacheDir, `${videoId}${ext}`);
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).size > 1024) {
+        return candidate;
+      }
+    } catch {
+      // ignore stat race
+    }
+  }
+  return path.join(cacheDir, `${videoId}.m4a`);
 }
 
 function cleanupAudioCache() {
   const cacheDir = getCacheDir();
-  const allMp3 = fs.readdirSync(cacheDir).filter((f) => f.endsWith(".mp3"));
-  const mainFiles = allMp3
+  const allAudio = fs.readdirSync(cacheDir).filter(isAudioCacheFile);
+  const mainFiles = allAudio
     .filter((f) => !f.includes(".ai-"))
     .map((name) => {
       const full = path.join(cacheDir, name);
@@ -336,7 +402,7 @@ function cleanupAudioCache() {
     .sort((a, b) => b.mtimeMs - a.mtimeMs);
 
   const keptIds = new Set(
-    mainFiles.slice(0, MAX_CACHED_FILES).map((f) => f.name.replace(/\.mp3$/, ""))
+    mainFiles.slice(0, MAX_CACHED_FILES).map((f) => f.name.replace(AUDIO_EXT_REGEX, ""))
   );
 
   for (let i = MAX_CACHED_FILES; i < mainFiles.length; i++) {
@@ -347,9 +413,9 @@ function cleanupAudioCache() {
     }
   }
 
-  for (const f of allMp3) {
+  for (const f of allAudio) {
     if (!f.includes(".ai-")) continue;
-    const baseId = f.replace(/\.ai-(eval|onb)(-hq)?\.mp3$/, "");
+    const baseId = f.replace(/\.ai-(eval|onb)(-hq)?\.mp3$/i, "");
     if (!keptIds.has(baseId) || !f.includes("-hq.mp3")) {
       try {
         fs.unlinkSync(path.join(cacheDir, f));
@@ -362,7 +428,7 @@ function cleanupAudioCache() {
 
 export function getCacheStats(): { fileCount: number; totalBytes: number } {
   const cacheDir = getCacheDir();
-  const files = fs.readdirSync(cacheDir).filter((f) => f.endsWith(".mp3"));
+  const files = fs.readdirSync(cacheDir).filter(isAudioCacheFile);
   let totalBytes = 0;
   for (const f of files) {
     try {
@@ -376,7 +442,7 @@ export function getCacheStats(): { fileCount: number; totalBytes: number } {
 
 export function clearAudioCache(): number {
   const cacheDir = getCacheDir();
-  const files = fs.readdirSync(cacheDir).filter((f) => f.endsWith(".mp3"));
+  const files = fs.readdirSync(cacheDir).filter(isAudioCacheFile);
   let deleted = 0;
   for (const f of files) {
     try {
@@ -450,62 +516,78 @@ export async function downloadAudio(
     return { audioPath, meta };
   }
 
-  let stdout = "";
-  const resolvedFfmpeg = resolveToolBinary("ffmpeg");
-  const ffmpegLocationArgs =
-    resolvedFfmpeg.source !== "system"
-      ? ["--ffmpeg-location", path.dirname(resolvedFfmpeg.command)]
-      : [];
-  try {
-    const res = await execYtDlpWithCookieFallback(
-      (cookieArgs) => [
-        "--no-playlist",
-        ...cookieArgs,
-        ...ffmpegLocationArgs,
-        "-x",
-        "--audio-format",
-        "mp3",
-        "--audio-quality",
-        "6",
-        "--no-simulate",
-        "--print",
-        "%(title)s|||%(uploader)s|||%(duration)s",
-        "-P",
-        cacheDir,
-        "-o",
-        "%(id)s.%(ext)s",
+  // Deduplicate concurrent downloads of the same videoId so two yt-dlp processes never clobber the same file
+  const existing = inFlightDownloads.get(videoId);
+  if (existing) {
+    return existing;
+  }
+
+  const task = (async (): Promise<{ audioPath: string; meta: MediaMeta }> => {
+    activeMediaOps += 1;
+    let stdout = "";
+    try {
+      // Download native YouTube audio directly (no full-track MP3 transcode).
+      // Chromium/Electron plays m4a/webm natively, and prepareAudioForAi does a single FFmpeg pass for Gemini.
+      const res = await execYtDlpWithCookieFallback(
+        (cookieArgs) => [
+          "--no-playlist",
+          ...cookieArgs,
+          "-f",
+          "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio",
+          "--no-simulate",
+          "--print",
+          "%(title)s|||%(uploader)s|||%(duration)s|||%(ext)s",
+          "-P",
+          cacheDir,
+          "-o",
+          "%(id)s.%(ext)s",
+          url,
+        ],
+        { timeout: 120000, maxBuffer: 10 * 1024 * 1024, signal }
+      );
+      stdout = res.stdout;
+    } catch (err) {
+      throw formatYtDlpError(err);
+    } finally {
+      activeMediaOps = Math.max(0, activeMediaOps - 1);
+    }
+
+    const lines = stdout.trim().split("\n").filter(Boolean);
+    const lastLine = lines[lines.length - 1] || "";
+    const [titleRaw, channelRaw, durationRaw, extRaw] = lastLine.split("|||");
+
+    let resolvedAudioPath = getCachedAudioPath(videoId);
+    if ((!fs.existsSync(resolvedAudioPath) || fs.statSync(resolvedAudioPath).size <= 1024) && extRaw?.trim()) {
+      const byExt = path.join(cacheDir, `${videoId}.${extRaw.trim()}`);
+      if (fs.existsSync(byExt)) resolvedAudioPath = byExt;
+    }
+
+    if (!fs.existsSync(resolvedAudioPath)) {
+      throw new Error(`Audio download failed for ${videoId}`);
+    }
+
+    cleanupAudioCache();
+
+    const durationSec = Number(durationRaw) || knownMeta?.durationSec || 0;
+
+    return {
+      audioPath: resolvedAudioPath,
+      meta: {
+        videoId,
         url,
-      ],
-      { timeout: 120000, maxBuffer: 10 * 1024 * 1024, signal }
-    );
-    stdout = res.stdout;
-  } catch (err) {
-    throw formatYtDlpError(err);
-  }
+        title: titleRaw?.trim() || knownMeta?.title || `YouTube (${videoId})`,
+        channel: channelRaw?.trim() || knownMeta?.channel || "YouTube",
+        durationSec,
+        durationText: formatDuration(durationSec),
+        thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      },
+    };
+  })().finally(() => {
+    inFlightDownloads.delete(videoId);
+  });
 
-  if (!fs.existsSync(audioPath)) {
-    throw new Error(`Audio download failed for ${videoId}`);
-  }
-
-  cleanupAudioCache();
-
-  const lines = stdout.trim().split("\n").filter(Boolean);
-  const lastLine = lines[lines.length - 1] || "";
-  const [titleRaw, channelRaw, durationRaw] = lastLine.split("|||");
-  const durationSec = Number(durationRaw) || knownMeta?.durationSec || 0;
-
-  return {
-    audioPath,
-    meta: {
-      videoId,
-      url,
-      title: titleRaw?.trim() || knownMeta?.title || `YouTube (${videoId})`,
-      channel: channelRaw?.trim() || knownMeta?.channel || "YouTube",
-      durationSec,
-      durationText: formatDuration(durationSec),
-      thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-    },
-  };
+  inFlightDownloads.set(videoId, task);
+  return task;
 }
 
 export async function prepareAudioForAi(
@@ -516,7 +598,7 @@ export async function prepareAudioForAi(
 ): Promise<{ aiAudioPath: string; originalSec: number; clippedSec: number }> {
   const safeDuration = Number.isFinite(durationSec) && durationSec > 0 ? Math.round(durationSec) : 0;
   const suffix = mode === "evaluate" ? ".ai-eval-hq.mp3" : ".ai-onb-hq.mp3";
-  const aiAudioPath = audioPath.replace(/\.mp3$/i, suffix);
+  const aiAudioPath = audioPath.replace(/\.[^.]+$/i, suffix);
 
   const shouldSlice =
     mode === "evaluate" ? safeDuration > 125 : safeDuration > 70;
@@ -530,48 +612,70 @@ export async function prepareAudioForAi(
     return { aiAudioPath, originalSec: safeDuration, clippedSec };
   }
 
-  try {
-    const args: string[] = ["-y", "-i", audioPath];
-    if (shouldSlice) {
-      if (mode === "evaluate") {
-        const midStart = Math.max(80, Math.floor(safeDuration * 0.58));
-        args.push(
-          "-filter_complex",
-          `[0:a]atrim=0:75,asetpts=PTS-STARTPTS[a0];[0:a]atrim=start=${midStart}:duration=30,asetpts=PTS-STARTPTS[a1];[a0][a1]concat=n=2:v=0:a=1[out]`,
-          "-map",
-          "[out]"
-        );
-      } else {
-        const midStart = Math.max(50, Math.floor(safeDuration * 0.55));
-        args.push(
-          "-filter_complex",
-          `[0:a]atrim=0:45,asetpts=PTS-STARTPTS[a0];[0:a]atrim=start=${midStart}:duration=15,asetpts=PTS-STARTPTS[a1];[a0][a1]concat=n=2:v=0:a=1[out]`,
-          "-map",
-          "[out]"
-        );
-      }
-    }
-    // 64kbps stereo 44.1kHz: preserves beat/drop/vocal clarity with ZERO extra Gemini tokens
-    args.push("-ac", "2", "-ar", "44100", "-b:a", "64k", aiAudioPath);
-
-    const ffmpegBin = resolveToolBinary("ffmpeg").command;
-    await execFileAsync(ffmpegBin, args, {
-      timeout: 45000,
-      maxBuffer: 5 * 1024 * 1024,
-      windowsHide: true,
-      signal,
-    });
-
-    if (fs.existsSync(aiAudioPath) && fs.statSync(aiAudioPath).size > 1024) {
-      return { aiAudioPath, originalSec: safeDuration, clippedSec };
-    }
-  } catch (err) {
-    if (signal?.aborted) {
-      throw err;
-    }
+  const existingPrep = inFlightAiPreps.get(aiAudioPath);
+  if (existingPrep) {
+    return existingPrep;
   }
 
-  return { aiAudioPath: audioPath, originalSec: safeDuration, clippedSec: safeDuration };
+  const prepTask = (async () => {
+    const tmpOut = `${aiAudioPath}.tmp-${process.pid}-${Date.now()}.mp3`;
+    activeMediaOps += 1;
+    try {
+      const args: string[] = ["-y", "-i", audioPath];
+      if (shouldSlice) {
+        if (mode === "evaluate") {
+          const midStart = Math.max(80, Math.floor(safeDuration * 0.58));
+          args.push(
+            "-filter_complex",
+            `[0:a]atrim=0:75,asetpts=PTS-STARTPTS[a0];[0:a]atrim=start=${midStart}:duration=30,asetpts=PTS-STARTPTS[a1];[a0][a1]concat=n=2:v=0:a=1[out]`,
+            "-map",
+            "[out]"
+          );
+        } else {
+          const midStart = Math.max(50, Math.floor(safeDuration * 0.55));
+          args.push(
+            "-filter_complex",
+            `[0:a]atrim=0:45,asetpts=PTS-STARTPTS[a0];[0:a]atrim=start=${midStart}:duration=15,asetpts=PTS-STARTPTS[a1];[a0][a1]concat=n=2:v=0:a=1[out]`,
+            "-map",
+            "[out]"
+          );
+        }
+      }
+      // 64kbps stereo 44.1kHz: preserves beat/drop/vocal clarity with ZERO extra Gemini tokens
+      args.push("-ac", "2", "-ar", "44100", "-b:a", "64k", tmpOut);
+
+      const ffmpegBin = resolveToolBinary("ffmpeg").command;
+      await execFileAsync(ffmpegBin, args, {
+        timeout: 45000,
+        maxBuffer: 5 * 1024 * 1024,
+        windowsHide: true,
+        signal,
+      });
+
+      if (fs.existsSync(tmpOut) && fs.statSync(tmpOut).size > 1024) {
+        fs.renameSync(tmpOut, aiAudioPath);
+        return { aiAudioPath, originalSec: safeDuration, clippedSec };
+      }
+    } catch (err) {
+      if (signal?.aborted) {
+        throw err;
+      }
+    } finally {
+      activeMediaOps = Math.max(0, activeMediaOps - 1);
+      try {
+        if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+      } catch {
+        // ignore cleanup error
+      }
+    }
+
+    return { aiAudioPath: audioPath, originalSec: safeDuration, clippedSec: safeDuration };
+  })().finally(() => {
+    inFlightAiPreps.delete(aiAudioPath);
+  });
+
+  inFlightAiPreps.set(aiAudioPath, prepTask);
+  return prepTask;
 }
 
 export async function fetchYouTubeMixCandidates(
@@ -582,54 +686,63 @@ export async function fetchYouTubeMixCandidates(
   const uniqueSeeds = Array.from(new Set(seedVideoIds.filter(Boolean))).slice(0, 2);
   if (uniqueSeeds.length === 0) return [];
 
+  const perSeedLists = await Promise.all(
+    uniqueSeeds.map(async (seedId): Promise<MediaMeta[]> => {
+      if (signal?.aborted) return [];
+      try {
+        const mixUrl = `https://www.youtube.com/watch?v=${seedId}&list=RD${seedId}`;
+        const { stdout } = await execYtDlpWithCookieFallback(
+          (cookieArgs) => [
+            ...cookieArgs,
+            "--flat-playlist",
+            "--playlist-end",
+            String(maxPerSeed + 3),
+            "--dump-single-json",
+            mixUrl,
+          ],
+          { timeout: 25000, maxBuffer: 8 * 1024 * 1024, signal }
+        );
+        const parsed = JSON.parse(stdout) as {
+          entries?: Array<{
+            id?: string;
+            title?: string;
+            uploader?: string;
+            channel?: string;
+            duration?: number;
+          }>;
+        };
+        const list: MediaMeta[] = [];
+        for (const e of parsed.entries || []) {
+          if (!e.id) continue;
+          const durationSec = Number(e.duration) || 0;
+          if (durationSec > 0 && (durationSec < 45 || durationSec > 540)) continue;
+          list.push({
+            videoId: e.id,
+            url: `https://www.youtube.com/watch?v=${e.id}`,
+            title: e.title || `YouTube (${e.id})`,
+            channel: e.uploader || e.channel || "YouTube",
+            durationSec,
+            durationText: formatDuration(durationSec),
+            thumbnail: `https://i.ytimg.com/vi/${e.id}/hqdefault.jpg`,
+          });
+        }
+        return list;
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        return [];
+      }
+    })
+  );
+
   const seen = new Set<string>(uniqueSeeds);
   const results: MediaMeta[] = [];
-
-  for (const seedId of uniqueSeeds) {
-    if (signal?.aborted) break;
-    try {
-      const mixUrl = `https://www.youtube.com/watch?v=${seedId}&list=RD${seedId}`;
-      const { stdout } = await execYtDlpWithCookieFallback(
-        (cookieArgs) => [
-          ...cookieArgs,
-          "--flat-playlist",
-          "--playlist-end",
-          String(maxPerSeed + 3),
-          "--dump-single-json",
-          mixUrl,
-        ],
-        { timeout: 25000, maxBuffer: 8 * 1024 * 1024, signal }
-      );
-      const parsed = JSON.parse(stdout) as {
-        entries?: Array<{
-          id?: string;
-          title?: string;
-          uploader?: string;
-          channel?: string;
-          duration?: number;
-        }>;
-      };
-      for (const e of parsed.entries || []) {
-        if (!e.id || seen.has(e.id)) continue;
-        const durationSec = Number(e.duration) || 0;
-        if (durationSec > 0 && (durationSec < 45 || durationSec > 540)) continue;
-        seen.add(e.id);
-        results.push({
-          videoId: e.id,
-          url: `https://www.youtube.com/watch?v=${e.id}`,
-          title: e.title || `YouTube (${e.id})`,
-          channel: e.uploader || e.channel || "YouTube",
-          durationSec,
-          durationText: formatDuration(durationSec),
-          thumbnail: `https://i.ytimg.com/vi/${e.id}/hqdefault.jpg`,
-        });
-      }
-    } catch (err) {
-      if (signal?.aborted) throw err;
-      // Non-fatal: some videos do not have an auto-generated RD Mix
+  for (const list of perSeedLists) {
+    for (const item of list) {
+      if (seen.has(item.videoId)) continue;
+      seen.add(item.videoId);
+      results.push(item);
     }
   }
-
   return results;
 }
 
@@ -675,14 +788,14 @@ export async function searchYouTube(
   };
 
   const batches: Array<Array<{ id?: string; title?: string; uploader?: string; channel?: string; duration?: number }>> = [];
-  for (let i = 0; i < queries.length; i += 2) {
+  for (let i = 0; i < queries.length; i += 3) {
     if (signal?.aborted) break;
-    const slice = queries.slice(i, i + 2);
+    const slice = queries.slice(i, i + 3);
     const chunk = await Promise.all(slice.map(searchOne));
     batches.push(...chunk);
-    if (i + 2 < queries.length && !signal?.aborted) {
+    if (i + 3 < queries.length && !signal?.aborted) {
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 350);
+        const timer = setTimeout(resolve, 150);
         signal?.addEventListener(
           "abort",
           () => {
@@ -724,6 +837,7 @@ export async function streamAudio(req: Request, res: Response, videoId: string) 
 
   const stat = fs.statSync(audioPath);
   const fileSize = stat.size;
+  const contentType = getAudioMimeType(audioPath);
   const range = req.headers.range;
 
   if (range) {
@@ -740,14 +854,14 @@ export async function streamAudio(req: Request, res: Response, videoId: string) 
       "Content-Range": `bytes ${start}-${chunkEnd}/${fileSize}`,
       "Accept-Ranges": "bytes",
       "Content-Length": chunkSize,
-      "Content-Type": "audio/mpeg",
+      "Content-Type": contentType,
     });
     fs.createReadStream(audioPath, { start, end: chunkEnd }).pipe(res);
   } else {
     res.writeHead(200, {
       "Content-Length": fileSize,
       "Accept-Ranges": "bytes",
-      "Content-Type": "audio/mpeg",
+      "Content-Type": contentType,
     });
     fs.createReadStream(audioPath).pipe(res);
   }

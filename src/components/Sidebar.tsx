@@ -76,11 +76,16 @@ export function Sidebar({
     return <SettingsGearIcon hovered={hovered} className={cls} />;
   };
 
-  const toolsOk = status?.ytDlp.available && status?.ffmpeg.available;
+  const statusLoading = status === null;
+  const toolsOk = Boolean(status?.ytDlp.available && status?.ffmpeg.available);
   const ready = Boolean(toolsOk && status?.apiConfigured);
 
   const themeLabel = theme === "light" ? L.themeDark : L.themeLight;
-  const statusLabel = !toolsOk
+  const statusLabel = statusLoading
+    ? language === "vi"
+      ? "Đang kiểm tra..."
+      : "Checking..."
+    : !toolsOk
     ? L.systemMissingTools
     : !status?.apiConfigured
     ? L.systemMissingKey
@@ -121,6 +126,7 @@ export function Sidebar({
           return (
             <button
               key={item.id}
+              data-tour={item.id === "profile" ? "nav-profile" : undefined}
               onClick={() => onSelectTab(item.id)}
               onMouseEnter={() => setHoveredKey(`nav-${item.id}`)}
               onMouseLeave={() => setHoveredKey((k) => (k === `nav-${item.id}` ? null : k))}
@@ -147,6 +153,7 @@ export function Sidebar({
             }`}
           >
             <button
+              data-tour={showOnboardingBtn ? "sidebar-onboarding" : undefined}
               onClick={() => onSelectTab("onboarding")}
               onMouseEnter={() => setHoveredKey("onboarding")}
               onMouseLeave={() => setHoveredKey((k) => (k === "onboarding" ? null : k))}
@@ -354,6 +361,7 @@ export function Sidebar({
           {isDesktop && (
             <div className="group relative">
               <button
+                data-tour="sidebar-widget-btn"
                 onClick={() => window.favSongsDesktop?.toggleWidget()}
                 onMouseEnter={() => setHoveredKey("widget")}
                 onMouseLeave={() => setHoveredKey((k) => (k === "widget" ? null : k))}

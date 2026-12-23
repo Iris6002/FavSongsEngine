@@ -1,4 +1,4 @@
-import { Compass, X } from "lucide-react";
+import { Compass, Loader2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { t } from "../i18n";
 import { PLAYLIST_COLOR_LIST } from "../lib/palette";
@@ -24,15 +24,17 @@ export function CreatePlaylistModal({
   const [color, setColor] = useState<PlaylistColor>("coral");
   const [isExplore, setIsExplore] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     if (!open) return;
+    setError("");
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !submitting) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, submitting, onClose]);
 
   if (!open) return null;
 
@@ -40,6 +42,7 @@ export function CreatePlaylistModal({
     e.preventDefault();
     if (!name.trim() || submitting) return;
     setSubmitting(true);
+    setError("");
     try {
       const res = await fetch("/api/playlists", {
         method: "POST",
@@ -51,6 +54,13 @@ export function CreatePlaylistModal({
           isExplore,
         }),
       });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(
+          errData.error ||
+            (language === "vi" ? "Không thể tạo playlist. Vui lòng thử lại." : "Could not create playlist.")
+        );
+      }
       const created = (await res.json()) as Playlist;
       setName("");
       setDescription("");
@@ -58,6 +68,8 @@ export function CreatePlaylistModal({
       setIsExplore(false);
       onCreated(created);
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
     }
@@ -66,7 +78,9 @@ export function CreatePlaylistModal({
   return (
     <div
       className="animate-backdrop-fade fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-sm"
-      onClick={onClose}
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
     >
       <form
         onClick={(e) => e.stopPropagation()}
@@ -178,20 +192,45 @@ export function CreatePlaylistModal({
           </button>
         </div>
 
+        {error && (
+          <div className="mt-4 rounded-xl border border-[#D94848]/35 bg-[#D94848]/10 px-3 py-2 text-xs text-[#D94848]">
+            {error}
+          </div>
+        )}
+
+        {submitting && (
+          <div className="mt-4 flex items-center gap-2 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-3 py-2 text-xs font-medium text-[var(--accent)]">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+            <span>
+              {language === "vi"
+                ? "Đang tạo playlist mới, vui lòng đợi một chút..."
+                : "Creating your new playlist, please wait..."}
+            </span>
+          </div>
+        )}
+
         <div className="mt-6 flex items-center justify-end gap-2">
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
-            className="rounded-xl px-4 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)]"
+            className="rounded-xl px-4 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-40"
           >
             <ScrambleText text={L.cancelBtn} />
           </button>
           <button
             type="submit"
             disabled={!name.trim() || submitting}
-            className="btn-tactile rounded-xl bg-[var(--accent)] px-5 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-40"
+            className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-5 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60"
           >
-            <ScrambleText text={L.createBtn} />
+            {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>
+              {submitting
+                ? language === "vi"
+                  ? "Đang tạo..."
+                  : "Creating..."
+                : <ScrambleText text={L.createBtn} />}
+            </span>
           </button>
         </div>
       </form>

@@ -118,11 +118,26 @@ export interface SyncPlaylistToCoreResult {
   summary: string;
 }
 
+export interface RankCandidatesInput {
+  candidates: Array<{
+    index: number;
+    title: string;
+    channel: string;
+    durationText: string;
+  }>;
+  structuredCore?: CoreTasteProfile | null;
+  vibeContent?: string;
+  userPrompt?: string;
+  language: Language;
+  signal?: AbortSignal;
+}
+
 export interface AIProvider {
   readonly name: string;
   readonly supportsAudio: boolean;
   evaluateAudio(input: EvaluateAudioInput): Promise<TrackEvaluation>;
   generateSearchQueries(input: SearchQueriesInput): Promise<string[]>;
+  rankCandidatesByMetadata?(input: RankCandidatesInput): Promise<number[]>;
   synthesizeStructuredOnboarding(input: SynthesizeDnaInput): Promise<CoreTasteProfile>;
   synthesizeSignalsPatch(input: SynthesizeSignalsPatchInput): Promise<SynthesizeSignalsPatchResult>;
   buildPlaylistDna(input: BuildPlaylistDnaInput): Promise<string>;
